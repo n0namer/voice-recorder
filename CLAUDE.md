@@ -62,22 +62,14 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 Native Kotlin, so the RN/CMake 260-char long-path junction trick is NOT needed here.
 
 ## Google Drive setup (required before sync works)
-Drive uploads need a Google Cloud OAuth client tied to this app's signing cert.
-`google-services.json` is NOT required (we use `GoogleSignIn` + Drive REST, not
-Firebase), but the OAuth client must exist:
-1. In Google Cloud Console, create/choose a project and **enable the Drive API**.
-2. Configure the **OAuth consent screen**; add the scope
-   `https://www.googleapis.com/auth/drive.appdata`. While in "testing", add your
-   Google account as a test user.
-3. Create an **OAuth client ID → Android**, with:
-   - package name `dev.shivarya.voicerecorder` (the `applicationId`; note the code
-     `namespace` stays `com.voicerecorder`)
-   - the **SHA-1** of the signing key. Debug:
-     `keytool -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android`
-     (use the release keystore's SHA-1 for release builds).
-No client secret is embedded in the app — the Android OAuth client is validated by
-package name + SHA-1. Recordings land in the hidden appDataFolder; verify via the
-Drive API with `files.list(spaces="appDataFolder")` (they won't show in drive.google.com).
+Drive sync needs an Android OAuth client keyed to package name (`dev.shivarya.voicerecorder`,
+`google-services.json`/Firebase NOT required) + SHA-1 — no client secret is embedded in the
+app. See the `voice-release` skill for the full Console walkthrough (enable Drive API, OAuth
+consent screen + `drive.appdata` scope + test user, OAuth client ID → Android).
+Debug SHA-1 for local testing:
+`keytool -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android`
+Recordings land in the hidden appDataFolder; verify via the Drive API with
+`files.list(spaces="appDataFolder")` (they won't show in drive.google.com).
 
 ## Known platform constraints
 - **No true auto-record on boot**: mic foreground services can't be started from the

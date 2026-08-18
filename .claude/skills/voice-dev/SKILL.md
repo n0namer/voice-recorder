@@ -45,6 +45,6 @@ already installed, uninstall first: `& $adb uninstall dev.shivarya.voicerecorder
 
 - Drive sync needs the Google Cloud OAuth setup (see the `voice-release` skill and
   `CLAUDE.md`); everything else works without it.
-- "Resume after reboot" can't auto-start the mic service (Android 12+ blocks background
-  mic FGS starts) — it posts a tap-to-resume notification instead. Test by toggling it on,
-  rebooting the device, and tapping the notification.
+- Auto-start on boot is impossible by OS design (see CLAUDE.md's Known platform constraints)
+  — test the tap-to-resume workaround by toggling it on, rebooting the device, and tapping
+  the notification.
