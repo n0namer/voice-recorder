@@ -48,16 +48,36 @@ object RecordingStore {
         return next
     }
 
+    /** Read a named field by its marker, independent of underscore-separated field order. */
+    private fun filenameField(fileName: String, marker: String, valuePattern: String): String? =
+        Regex("(?:^|_)" + Regex.escape(marker) + "(" + valuePattern + ")(?:_|\\.|$)")
+            .find(fileName)?.groupValues?.get(1)
+
     fun segmentSequence(fileName: String): Long =
-        Regex("^rec_[A-Za-z0-9]{4}_\\d{8}_\\d{6}_\\d{3}_(\\d{8})\\.m4a$")
-            .find(fileName)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        (filenameField(fileName, "seq", "\\d{8}")
+            ?: Regex("^rec_[A-Za-z0-9]{4}_\\d{8}_\\d{6}_\\d{3}_(\\d{8})\\.m4a$").find(fileName)?.groupValues?.get(1))
+            ?.toLongOrNull() ?: 0L
+
+    fun segmentDeviceShortId(fileName: String): String? =
+        (filenameField(fileName, "mid", "[A-Za-z0-9]{4}")
+            ?: Regex("^rec_([A-Za-z0-9]{4})_").find(fileName)?.groupValues?.get(1))
+            ?.uppercase(Locale.US)
+
+    fun segmentDate(fileName: String): String? = filenameField(fileName, "dt", "\\d{8}")
+    fun segmentTime(fileName: String): String? = filenameField(fileName, "tm", "\\d{6}")
+    fun segmentMillis(fileName: String): String? = filenameField(fileName, "ms", "\\d{3}")
 
     fun newSegmentFile(context: Context): File {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val startedAt = Date()
+        val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(startedAt)
+        val time = SimpleDateFormat("HHmmss", Locale.US).format(startedAt)
+        val millis = SimpleDateFormat("SSS", Locale.US).format(startedAt)
         val deviceShortId = sourceDeviceShortId(context)
         val sequence = nextSegmentSequence(context)
+        // Each value is self-labelled; parsers do not depend on field order.
         // A .part file is invisible to list()/enqueueAll until MediaRecorder has finalized it.
-        return File(dir(context), "rec_${deviceShortId}_${stamp}_${sequence.toString().padStart(8, '0')}$EXT.part")
+        val name = "rec_mid${deviceShortId}_dt${date}_tm${time}_ms${millis}_seq${sequence.toString().padStart(8, '0')}$EXT.part"
+        return File(dir(context), name)
     }
     fun list(context: Context): List<Recording> {
         val uploaded = uploadedNames(context)

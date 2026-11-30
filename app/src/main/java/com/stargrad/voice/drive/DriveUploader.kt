@@ -22,9 +22,19 @@ object DriveUploader {
         require(driveFileId.isNotBlank()) { "A pre-generated Drive file ID is required" }
 
         val recordingId = local.nameWithoutExtension
-        val deviceShortId = Regex("^rec_([A-Za-z0-9]{4})_").find(local.name)?.groupValues?.get(1)?.uppercase(Locale.US) ?: "UNKN"
-        val sequence = Regex("^rec_[A-Za-z0-9]{4}_\\d{8}_\\d{6}_\\d{3}_(\\d{8})\\.m4a$")
-            .find(local.name)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        // Parse labelled fields, not underscore positions: Drive may return files in any order.
+        fun field(marker: String, pattern: String): String? =
+            Regex("(?:^|_)" + Regex.escape(marker) + "(" + pattern + ")(?:_|\\.|$)")
+                .find(local.name)?.groupValues?.get(1)
+        val deviceShortId = (field("mid", "[A-Za-z0-9]{4}")
+            ?: Regex("^rec_([A-Za-z0-9]{4})_").find(local.name)?.groupValues?.get(1))
+            ?.uppercase(Locale.US) ?: "UNKN"
+        val sequence = (field("seq", "\\d{8}")
+            ?: Regex("^rec_[A-Za-z0-9]{4}_\\d{8}_\\d{6}_\\d{3}_(\\d{8})\\.m4a$").find(local.name)?.groupValues?.get(1))
+            ?.toLongOrNull() ?: 0L
+        val date = field("dt", "\\d{8}") ?: ""
+        val time = field("tm", "\\d{6}") ?: ""
+        val millis = field("ms", "\\d{3}") ?: ""
         val orderKey = "${deviceShortId}_${sequence.toString().padStart(8, '0')}"
         val existing = drive.files().list()
             .setSpaces("drive")
@@ -34,13 +44,13 @@ object DriveUploader {
             .execute()
             .files
             ?.firstOrNull { !it.id.isNullOrBlank() }
-        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey)
+        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis)
 
         try {
             drive.files().get(driveFileId).setFields("id").execute()
             // The previous request may have reached Drive even if its response was lost.
             // Update the same ID with the finalized local bytes instead of assuming it is complete.
-            return updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey)
+            return updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis)
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 404) throw e
         }
@@ -58,9 +68,12 @@ object DriveUploader {
                 "source_device_model" to sourceDeviceModel,
                 "source_device_short_id" to deviceShortId,
                 "segment_sequence" to sequence.toString(),
+                "segment_date" to date,
+                "segment_time" to time,
+                "segment_millis" to millis,
                 "segment_order_key" to orderKey,
             )
-            description = "Device: $deviceShortId; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
+            description = "Device: $deviceShortId; started: ${date}_${time}_${millis}; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
         }
         val content = FileContent("audio/mp4", local)
         return try {
@@ -70,11 +83,11 @@ object DriveUploader {
                 .id
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 409) throw e
-            updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey)
+            updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis)
         }
     }
 
-    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String, sourceDeviceId: String, sourceDeviceModel: String, deviceShortId: String, sequence: Long, orderKey: String): String {
+    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String, sourceDeviceId: String, sourceDeviceModel: String, deviceShortId: String, sequence: Long, orderKey: String, date: String, time: String, millis: String): String {
         val metadata = DriveFile().apply {
             name = local.name
             mimeType = "audio/mp4"
@@ -85,9 +98,12 @@ object DriveUploader {
                 "source_device_model" to sourceDeviceModel,
                 "source_device_short_id" to deviceShortId,
                 "segment_sequence" to sequence.toString(),
+                "segment_date" to date,
+                "segment_time" to time,
+                "segment_millis" to millis,
                 "segment_order_key" to orderKey,
             )
-            description = "Device: $deviceShortId; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
+            description = "Device: $deviceShortId; started: ${date}_${time}_${millis}; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
         }
         return drive.files().update(id, metadata, FileContent("audio/mp4", local))
             .setFields("id,name,parents,size,mimeType")
