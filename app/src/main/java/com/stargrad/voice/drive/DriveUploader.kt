@@ -5,6 +5,7 @@ import com.google.api.client.http.FileContent
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.model.File as DriveFile
 import java.io.File
+import java.util.Locale
 
 /** Uploads recordings into the user's visible My Drive/Stargrad Voice folder. */
 object DriveUploader {
@@ -21,6 +22,10 @@ object DriveUploader {
         require(driveFileId.isNotBlank()) { "A pre-generated Drive file ID is required" }
 
         val recordingId = local.nameWithoutExtension
+        val deviceShortId = Regex("^rec_([A-Za-z0-9]{4})_").find(local.name)?.groupValues?.get(1)?.uppercase(Locale.US) ?: "UNKN"
+        val sequence = Regex("^rec_[A-Za-z0-9]{4}_\\d{8}_\\d{6}_\\d{3}_(\\d{8})\\.m4a$")
+            .find(local.name)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val orderKey = "${deviceShortId}_${sequence.toString().padStart(8, '0')}"
         val existing = drive.files().list()
             .setSpaces("drive")
             .setQ("appProperties has { key='recording_id' and value='$recordingId' } and trashed=false")
@@ -29,13 +34,13 @@ object DriveUploader {
             .execute()
             .files
             ?.firstOrNull { !it.id.isNullOrBlank() }
-        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId, sourceDeviceId, sourceDeviceModel)
+        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey)
 
         try {
             drive.files().get(driveFileId).setFields("id").execute()
             // The previous request may have reached Drive even if its response was lost.
             // Update the same ID with the finalized local bytes instead of assuming it is complete.
-            return updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel)
+            return updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey)
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 404) throw e
         }
@@ -51,8 +56,11 @@ object DriveUploader {
                 "source_file_name" to local.name,
                 "source_device_id" to sourceDeviceId,
                 "source_device_model" to sourceDeviceModel,
+                "source_device_short_id" to deviceShortId,
+                "segment_sequence" to sequence.toString(),
+                "segment_order_key" to orderKey,
             )
-            description = "Source device: $sourceDeviceModel (Android ID: $sourceDeviceId)"
+            description = "Device: $deviceShortId; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
         }
         val content = FileContent("audio/mp4", local)
         return try {
@@ -62,11 +70,11 @@ object DriveUploader {
                 .id
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 409) throw e
-            updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel)
+            updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey)
         }
     }
 
-    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String, sourceDeviceId: String, sourceDeviceModel: String): String {
+    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String, sourceDeviceId: String, sourceDeviceModel: String, deviceShortId: String, sequence: Long, orderKey: String): String {
         val metadata = DriveFile().apply {
             name = local.name
             mimeType = "audio/mp4"
@@ -75,8 +83,11 @@ object DriveUploader {
                 "source_file_name" to local.name,
                 "source_device_id" to sourceDeviceId,
                 "source_device_model" to sourceDeviceModel,
+                "source_device_short_id" to deviceShortId,
+                "segment_sequence" to sequence.toString(),
+                "segment_order_key" to orderKey,
             )
-            description = "Source device: $sourceDeviceModel (Android ID: $sourceDeviceId)"
+            description = "Device: $deviceShortId; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
         }
         return drive.files().update(id, metadata, FileContent("audio/mp4", local))
             .setFields("id,name,parents,size,mimeType")

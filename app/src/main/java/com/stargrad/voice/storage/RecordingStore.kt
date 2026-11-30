@@ -7,7 +7,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
 data class Recording(
     val name: String,
@@ -25,6 +24,7 @@ object RecordingStore {
     private const val KEY_UPLOADED = "uploaded_names"
     private const val KEY_DRIVE_ID_PREFIX = "drive_id_"
     private const val KEY_UPLOAD_FIX_RECONCILED = "upload_fix_reconciled_v1"
+    private const val KEY_SEGMENT_SEQUENCE_PREFIX = "segment_sequence_"
     const val MAX_LOCAL_BYTES = 500L * 1024L * 1024L
     const val MAX_LOCAL_AGE_MS = 24L * 60L * 60L * 1000L
 
@@ -34,14 +34,31 @@ object RecordingStore {
 
     fun sourceDeviceModel(): String = "${Build.MANUFACTURER}_${Build.MODEL}".replace(Regex("[^A-Za-z0-9._-]"), "_").take(32)
 
-    fun newSegmentFile(context: Context): File {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val deviceTag = sourceDeviceModel()
-        val deviceShortId = sourceDeviceId(context).takeLast(6)
-        // A .part file is invisible to list()/enqueueAll until MediaRecorder has finalized it.
-        return File(dir(context), "rec_${deviceTag}_${deviceShortId}_${stamp}_${UUID.randomUUID()}$EXT.part")
+    /** Four-character stable device key for compact filenames; full Android ID stays in Drive metadata. */
+    fun sourceDeviceShortId(context: Context): String =
+        sourceDeviceId(context).takeLast(4).uppercase(Locale.US).ifBlank { "UNKN" }
+
+    /** Monotonic per-device sequence, persisted across app restarts and in-place updates. */
+    @Synchronized
+    private fun nextSegmentSequence(context: Context): Long {
+        val key = KEY_SEGMENT_SEQUENCE_PREFIX + sourceDeviceId(context)
+        val prefs = context.getSharedPreferences(UPLOAD_PREFS, Context.MODE_PRIVATE)
+        val next = prefs.getLong(key, 0L) + 1L
+        check(prefs.edit().putLong(key, next).commit()) { "Could not persist recording sequence" }
+        return next
     }
 
+    fun segmentSequence(fileName: String): Long =
+        Regex("^rec_[A-Za-z0-9]{4}_\\d{8}_\\d{6}_\\d{3}_(\\d{8})\\.m4a$")
+            .find(fileName)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+
+    fun newSegmentFile(context: Context): File {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val deviceShortId = sourceDeviceShortId(context)
+        val sequence = nextSegmentSequence(context)
+        // A .part file is invisible to list()/enqueueAll until MediaRecorder has finalized it.
+        return File(dir(context), "rec_${deviceShortId}_${stamp}_${sequence.toString().padStart(8, '0')}$EXT.part")
+    }
     fun list(context: Context): List<Recording> {
         val uploaded = uploadedNames(context)
         return dir(context).listFiles { f -> f.isFile && f.name.endsWith(EXT) }

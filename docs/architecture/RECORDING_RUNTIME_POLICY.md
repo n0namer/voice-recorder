@@ -1,4 +1,4 @@
-﻿# Stargrad Voice runtime recording and retention policy
+# Stargrad Voice runtime recording and retention policy
 
 Status: implementation contract for the first always-on deployment.
 
@@ -56,5 +56,6 @@ Status: implementation contract for the first always-on deployment.
 - Android can still stop the app, revoke microphone permission, or enforce OS restrictions; these cannot be overridden.
 
 - Temporary pause is available from the app and automatically expires after 3 minutes; no permanent recording-off setting exists.
-- Every filename includes handset model and a short Android ID suffix; Drive appProperties and description also store the full app-scoped Android ID and model.
+- Compact filename format: rec_<device4>_<started_at>_<sequence8>.m4a. <device4> is the last four characters of the app-scoped Android ID (not the SIM phone number); the full Android ID and handset model remain in Drive metadata.
+- Segment sequence is monotonic per handset and persisted in app preferences; Drive appProperties store source_device_short_id, source_device_id, source_device_model, segment_sequence, and segment_order_key. Reassemble each handset stream by numeric segment_sequence, not upload order.
 - The microphone foreground service remains alive in standby outside 12:00?03:00 with the recorder released; this lets the same service resume at noon without a forbidden background microphone-service start. After a device reboot, Android requires one user tap from the resume notification to restart that service.
