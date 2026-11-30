@@ -1,4 +1,4 @@
-package com.voicerecorder.storage
+package com.stargrad.camera.storage
 
 import android.content.Context
 import java.io.File

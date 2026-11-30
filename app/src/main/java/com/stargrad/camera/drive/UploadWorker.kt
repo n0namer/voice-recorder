@@ -1,4 +1,4 @@
-package com.voicerecorder.drive
+package com.stargrad.camera.drive
 
 import android.content.Context
 import android.util.Log
@@ -11,8 +11,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.voicerecorder.core.Prefs
-import com.voicerecorder.storage.RecordingStore
+import com.stargrad.camera.core.Prefs
+import com.stargrad.camera.storage.RecordingStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException

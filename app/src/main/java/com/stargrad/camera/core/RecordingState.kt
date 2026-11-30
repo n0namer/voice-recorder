@@ -1,4 +1,4 @@
-package com.voicerecorder.core
+package com.stargrad.camera.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

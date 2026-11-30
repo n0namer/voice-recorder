@@ -1,4 +1,4 @@
-package com.voicerecorder
+package com.stargrad.camera
 
 import android.Manifest
 import android.app.Activity
@@ -23,17 +23,17 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.google.api.services.drive.DriveScopes
-import com.voicerecorder.core.Prefs
-import com.voicerecorder.core.RecordingState
-import com.voicerecorder.drive.DriveAuth
-import com.voicerecorder.drive.UploadWorker
-import com.voicerecorder.security.BiometricGate
-import com.voicerecorder.service.RecordingService
-import com.voicerecorder.storage.Recording
-import com.voicerecorder.storage.RecordingStore
-import com.voicerecorder.ui.HomeScreen
-import com.voicerecorder.ui.LockedScreen
-import com.voicerecorder.ui.theme.VoiceRecorderTheme
+import com.stargrad.camera.core.Prefs
+import com.stargrad.camera.core.RecordingState
+import com.stargrad.camera.drive.DriveAuth
+import com.stargrad.camera.drive.UploadWorker
+import com.stargrad.camera.security.BiometricGate
+import com.stargrad.camera.service.RecordingService
+import com.stargrad.camera.storage.Recording
+import com.stargrad.camera.storage.RecordingStore
+import com.stargrad.camera.ui.HomeScreen
+import com.stargrad.camera.ui.LockedScreen
+import com.stargrad.camera.ui.theme.VoiceRecorderTheme
 
 /**
  * The only window with UI. It's [FragmentActivity] because BiometricPrompt needs one, and

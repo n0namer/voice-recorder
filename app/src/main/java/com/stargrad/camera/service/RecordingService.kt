@@ -1,4 +1,4 @@
-package com.voicerecorder.service
+package com.stargrad.camera.service
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,13 +13,13 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
-import com.voicerecorder.MainActivity
-import com.voicerecorder.R
-import com.voicerecorder.audio.Recorder
-import com.voicerecorder.core.Prefs
-import com.voicerecorder.core.RecordingState
-import com.voicerecorder.drive.UploadWorker
-import com.voicerecorder.storage.RecordingStore
+import com.stargrad.camera.MainActivity
+import com.stargrad.camera.R
+import com.stargrad.camera.audio.Recorder
+import com.stargrad.camera.core.Prefs
+import com.stargrad.camera.core.RecordingState
+import com.stargrad.camera.drive.UploadWorker
+import com.stargrad.camera.storage.RecordingStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -173,7 +173,7 @@ class RecordingService : LifecycleService() {
     }
 
     companion object {
-        const val ACTION_STOP = "com.voicerecorder.STOP"
+        const val ACTION_STOP = "com.stargrad.camera.STOP"
         private const val TAG = "RecordingService"
         private const val CHANNEL_ID = "recording"
         private const val NOTIF_ID = 7

@@ -1,4 +1,4 @@
-package com.voicerecorder
+package com.stargrad.camera
 
 import android.Manifest
 import android.content.Intent
@@ -7,8 +7,8 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
-import com.voicerecorder.core.RecordingState
-import com.voicerecorder.service.RecordingService
+import com.stargrad.camera.core.RecordingState
+import com.stargrad.camera.service.RecordingService
 
 /**
  * Invisible trampoline for one-tap start/stop from the launcher shortcut, the Quick
@@ -44,6 +44,6 @@ class QuickRecordActivity : ComponentActivity() {
     }
 
     companion object {
-        const val ACTION_QUICK_RECORD = "com.voicerecorder.action.QUICK_RECORD"
+        const val ACTION_QUICK_RECORD = "com.stargrad.camera.action.QUICK_RECORD"
     }
 }

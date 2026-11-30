@@ -1,4 +1,4 @@
-package com.voicerecorder.drive
+package com.stargrad.camera.drive
 
 import android.content.Context
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -41,7 +41,7 @@ object DriveAuth {
             NetHttpTransport(),
             GsonFactory.getDefaultInstance(),
             initializer,
-        ).setApplicationName("NoNamer Voice Recorder").build()
+        ).setApplicationName("Stargrad Camera").build()
     }
 
     fun revokeAccess(context: Context) =

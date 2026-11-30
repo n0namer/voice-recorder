@@ -1,12 +1,12 @@
-package com.voicerecorder.tile
+package com.stargrad.camera.tile
 
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.voicerecorder.QuickRecordActivity
-import com.voicerecorder.core.RecordingState
+import com.stargrad.camera.QuickRecordActivity
+import com.stargrad.camera.core.RecordingState
 
 /**
  * One-tap start/stop from the Quick Settings shade — the "one-click launch". Tapping

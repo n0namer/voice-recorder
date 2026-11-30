@@ -1,4 +1,4 @@
-package com.voicerecorder.ui.theme
+package com.stargrad.camera.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme

@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VoiceRecorder"
+rootProject.name = "StargradCamera"
 include(":app")

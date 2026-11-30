@@ -7,8 +7,8 @@
         android:shortcutShortLabel="@string/shortcut_record_short"
         android:shortcutLongLabel="@string/shortcut_record_long">
         <intent
-            android:action="com.voicerecorder.action.QUICK_RECORD"
-            android:targetPackage="dev.shivarya.voicerecorder"
-            android:targetClass="com.voicerecorder.QuickRecordActivity" />
+            android:action="com.stargrad.camera.action.QUICK_RECORD"
+            android:targetPackage="com.stargrad.camera"
+            android:targetClass="com.stargrad.camera.QuickRecordActivity" />
     </shortcut>
 </shortcuts>

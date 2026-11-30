@@ -1,4 +1,4 @@
-# CLAUDE.md — Voice Recorder
+# CLAUDE.md — Stargrad Camera
 
 A private, secure personal voice recorder for Android. Native Kotlin + Jetpack
 Compose (Material3), same toolchain as `clear-mic-router/` (AGP 8.7.3, Kotlin
@@ -62,7 +62,7 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 Native Kotlin, so the RN/CMake 260-char long-path junction trick is NOT needed here.
 
 ## Google Drive setup (required before sync works)
-Drive sync needs an Android OAuth client keyed to package name (`dev.shivarya.voicerecorder`,
+Drive sync needs an Android OAuth client keyed to package name (`com.stargrad.camera`,
 `google-services.json`/Firebase NOT required) + SHA-1 — no client secret is embedded in the
 app. See the `voice-release` skill for the full Console walkthrough (enable Drive API, OAuth
 consent screen + `drive.appdata` scope + test user, OAuth client ID → Android).

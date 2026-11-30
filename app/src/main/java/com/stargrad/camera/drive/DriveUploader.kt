@@ -1,4 +1,4 @@
-package com.voicerecorder.drive
+package com.stargrad.camera.drive
 
 import com.google.api.client.googleapis.json.GoogleJsonResponseException
 import com.google.api.client.http.FileContent
@@ -6,9 +6,9 @@ import com.google.api.services.drive.Drive
 import com.google.api.services.drive.model.File as DriveFile
 import java.io.File
 
-/** Uploads recordings into the user's visible My Drive/Voice Recorder folder. */
+/** Uploads recordings into the user's visible My Drive/Stargrad Camera folder. */
 object DriveUploader {
-    private const val FOLDER_NAME = "Voice Recorder"
+    private const val FOLDER_NAME = "Stargrad Camera"
     private const val FOLDER_MIME = "application/vnd.google-apps.folder"
 
     /**

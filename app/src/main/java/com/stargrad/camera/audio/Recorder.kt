@@ -1,4 +1,4 @@
-package com.voicerecorder.audio
+package com.stargrad.camera.audio
 
 import android.content.Context
 import android.media.MediaRecorder

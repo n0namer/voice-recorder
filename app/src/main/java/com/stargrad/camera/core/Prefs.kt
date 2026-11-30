@@ -1,4 +1,4 @@
-package com.voicerecorder.core
+package com.stargrad.camera.core
 
 import android.content.Context
 
