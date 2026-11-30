@@ -63,20 +63,39 @@ object RecordingStore {
             ?: Regex("^rec_([A-Za-z0-9]{4})_").find(fileName)?.groupValues?.get(1))
             ?.uppercase(Locale.US)
 
-    fun segmentDate(fileName: String): String? = filenameField(fileName, "dt", "\\d{8}")
-    fun segmentTime(fileName: String): String? = filenameField(fileName, "tm", "\\d{6}")
+    fun segmentDate(fileName: String): String? =
+        filenameField(fileName, "tm", "\\d{8}T\\d{6}[+-]\\d{4}")?.take(8)
+            ?: filenameField(fileName, "dt", "\\d{8}")
+    fun segmentTimeWithTimezone(fileName: String): String? =
+        filenameField(fileName, "tm", "\\d{8}T\\d{6}[+-]\\d{4}")?.substring(9)
+            ?: filenameField(fileName, "tm", "\\d{6}[+-]\\d{4}")
+            ?: filenameField(fileName, "tm", "\\d{6}")
+    fun segmentTime(fileName: String): String? = segmentTimeWithTimezone(fileName)?.take(6)
+    fun segmentTimezoneOffset(fileName: String): String? =
+        segmentTimeWithTimezone(fileName)?.takeIf { it.length == 11 }?.takeLast(5)
     fun segmentMillis(fileName: String): String? = filenameField(fileName, "ms", "\\d{3}")
+    fun segmentTimestamp(fileName: String): String? {
+        val full = filenameField(fileName, "tm", "\\d{8}T\\d{6}[+-]\\d{4}")
+        if (full != null) return full
+        val date = segmentDate(fileName) ?: return null
+        val time = segmentTimeWithTimezone(fileName) ?: return null
+        val millis = segmentMillis(fileName) ?: "000"
+        return date + "T" + time.take(6) + "." + millis + (segmentTimezoneOffset(fileName) ?: "")
+    }
+    fun segmentUtc(fileName: String): Long? = filenameField(fileName, "utc", "\\d{10}")?.toLongOrNull()
 
     fun newSegmentFile(context: Context): File {
-        val startedAt = Date()
+        val startedAtEpochMs = System.currentTimeMillis()
+        val startedAt = Date(startedAtEpochMs)
+        val utcSeconds = (startedAtEpochMs / 1000L).toString()
         val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(startedAt)
-        val time = SimpleDateFormat("HHmmss", Locale.US).format(startedAt)
+        val timeWithTimezone = SimpleDateFormat("HHmmssZ", Locale.US).format(startedAt)
         val millis = SimpleDateFormat("SSS", Locale.US).format(startedAt)
         val deviceShortId = sourceDeviceShortId(context)
         val sequence = nextSegmentSequence(context)
         // Each value is self-labelled; parsers do not depend on field order.
         // A .part file is invisible to list()/enqueueAll until MediaRecorder has finalized it.
-        val name = "rec_mid${deviceShortId}_dt${date}_tm${time}_ms${millis}_seq${sequence.toString().padStart(8, '0')}$EXT.part"
+        val name = "rec_mid${deviceShortId}_dt${date}_tm${timeWithTimezone}_ms${millis}_utc${utcSeconds}_seq${sequence.toString().padStart(8, '0')}$EXT.part"
         return File(dir(context), name)
     }
     fun list(context: Context): List<Recording> {

@@ -32,9 +32,13 @@ object DriveUploader {
         val sequence = (field("seq", "\\d{8}")
             ?: Regex("^rec_[A-Za-z0-9]{4}_\\d{8}_\\d{6}_\\d{3}_(\\d{8})\\.m4a$").find(local.name)?.groupValues?.get(1))
             ?.toLongOrNull() ?: 0L
-        val date = field("dt", "\\d{8}") ?: ""
-        val time = field("tm", "\\d{6}") ?: ""
-        val millis = field("ms", "\\d{3}") ?: ""
+        val localTimestamp = field("tm", "\\d{8}T\\d{6}[+-]\\d{4}")
+        val date = localTimestamp?.take(8) ?: field("dt", "\\d{8}") ?: ""
+        val timeWithTimezone = localTimestamp?.substring(9) ?: field("tm", "\\d{6}[+-]\\d{4}") ?: field("tm", "\\d{6}") ?: ""
+        val time = timeWithTimezone.take(6)
+        val timezoneOffset = timeWithTimezone.takeIf { it.length == 11 }?.takeLast(5) ?: "unknown"
+        val millis = field("ms", "\\d{3}") ?: "000"
+        val utcSeconds = field("utc", "\\d{10}")?.toLongOrNull()
         val orderKey = "${deviceShortId}_${sequence.toString().padStart(8, '0')}"
         val existing = drive.files().list()
             .setSpaces("drive")
@@ -44,13 +48,13 @@ object DriveUploader {
             .execute()
             .files
             ?.firstOrNull { !it.id.isNullOrBlank() }
-        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis)
+        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis, timezoneOffset, utcSeconds, localTimestamp)
 
         try {
             drive.files().get(driveFileId).setFields("id").execute()
             // The previous request may have reached Drive even if its response was lost.
             // Update the same ID with the finalized local bytes instead of assuming it is complete.
-            return updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis)
+            return updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis, timezoneOffset, utcSeconds, localTimestamp)
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 404) throw e
         }
@@ -67,10 +71,20 @@ object DriveUploader {
                 "source_device_id" to sourceDeviceId,
                 "source_device_model" to sourceDeviceModel,
                 "source_device_short_id" to deviceShortId,
+                "mid" to deviceShortId,
+                "tm" to (localTimestamp ?: (date + "T" + time + timezoneOffset)),
+                "utc" to (utcSeconds?.toString() ?: "unknown"),
+                "seq" to sequence.toString().padStart(8, '0'),
                 "segment_sequence" to sequence.toString(),
                 "segment_date" to date,
                 "segment_time" to time,
                 "segment_millis" to millis,
+                "segment_utc" to (utcSeconds?.toString() ?: "unknown"),
+                "start_epoch_seconds" to (utcSeconds?.toString() ?: "unknown"),
+                "timezone_offset" to timezoneOffset,
+                "segment_tm" to (localTimestamp ?: (date + "T" + time + timezoneOffset)),
+                "segment_mid" to deviceShortId,
+                "segment_seq" to sequence.toString().padStart(8, '0'),
                 "segment_order_key" to orderKey,
             )
             description = "Device: $deviceShortId; started: ${date}_${time}_${millis}; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
@@ -83,11 +97,11 @@ object DriveUploader {
                 .id
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 409) throw e
-            updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis)
+            updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, millis, timezoneOffset, utcSeconds, localTimestamp)
         }
     }
 
-    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String, sourceDeviceId: String, sourceDeviceModel: String, deviceShortId: String, sequence: Long, orderKey: String, date: String, time: String, millis: String): String {
+    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String, sourceDeviceId: String, sourceDeviceModel: String, deviceShortId: String, sequence: Long, orderKey: String, date: String, time: String, millis: String, timezoneOffset: String, utcSeconds: Long?, localTimestamp: String?): String {
         val metadata = DriveFile().apply {
             name = local.name
             mimeType = "audio/mp4"
@@ -97,10 +111,20 @@ object DriveUploader {
                 "source_device_id" to sourceDeviceId,
                 "source_device_model" to sourceDeviceModel,
                 "source_device_short_id" to deviceShortId,
+                "mid" to deviceShortId,
+                "tm" to (localTimestamp ?: (date + "T" + time + timezoneOffset)),
+                "utc" to (utcSeconds?.toString() ?: "unknown"),
+                "seq" to sequence.toString().padStart(8, '0'),
                 "segment_sequence" to sequence.toString(),
                 "segment_date" to date,
                 "segment_time" to time,
                 "segment_millis" to millis,
+                "segment_utc" to (utcSeconds?.toString() ?: "unknown"),
+                "start_epoch_seconds" to (utcSeconds?.toString() ?: "unknown"),
+                "timezone_offset" to timezoneOffset,
+                "segment_tm" to (localTimestamp ?: (date + "T" + time + timezoneOffset)),
+                "segment_mid" to deviceShortId,
+                "segment_seq" to sequence.toString().padStart(8, '0'),
                 "segment_order_key" to orderKey,
             )
             description = "Device: $deviceShortId; started: ${date}_${time}_${millis}; sequence: $sequence; order: $orderKey; model: $sourceDeviceModel; Android ID: $sourceDeviceId"
