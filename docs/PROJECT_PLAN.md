@@ -476,5 +476,6 @@ MVP считается достигнутым, когда одновременн
 - [Retrospective audio analysis plan](architecture/RETROSPECTIVE_AUDIO_ANALYSIS_PLAN.md) — ранее зафиксированная подробная концепция; этот единый план задаёт общий порядок и приоритеты.
 - [iikoWaiter Device ID / Voice data contract](https://github.com/n0namer/iiko-olap-loader/blob/research/iiko-waiter-voice-contract-20261201/docs/WAITER_DEVICE_ID_AND_VOICE_CONTRACT.md) — подтверждённые поля, ограничения iiko, RAW source и контракт read-only интеграции.
 - [iikoWaiter device research plan](https://github.com/n0namer/iiko-olap-loader/blob/research/iiko-waiter-voice-contract-20261201/_bmad-output/planning-artifacts/research/iiko-waiter-device-id-research-plan-20261201.md) — подробные проверки API, terminal/device evidence, blockers и следующие шаги.
+- [PostgreSQL RAW backfill connection](https://github.com/n0namer/iiko-olap-loader/blob/research/iiko-waiter-voice-contract-20261201/docs/POSTGRES_RAW_BACKFILL_CONNECTION.md) — проверенные существующие база/роль/сеть, права RAW и статус подключения backfill без перезапуска Loader.
 
 Изменение этапов, DoD или принятых принципов должно отражаться сначала в этом документе. Статусы реализации обновлять только по проверяемому коду, тестам и результатам на реальных устройствах.
