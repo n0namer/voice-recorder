@@ -1,6 +1,8 @@
 package com.stargrad.voice.storage
 
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,10 +30,16 @@ object RecordingStore {
 
     fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
 
+    fun sourceDeviceId(context: Context): String = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+
+    fun sourceDeviceModel(): String = "${Build.MANUFACTURER}_${Build.MODEL}".replace(Regex("[^A-Za-z0-9._-]"), "_").take(32)
+
     fun newSegmentFile(context: Context): File {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val deviceTag = sourceDeviceModel()
+        val deviceShortId = sourceDeviceId(context).takeLast(6)
         // A .part file is invisible to list()/enqueueAll until MediaRecorder has finalized it.
-        return File(dir(context), "rec_${stamp}_${UUID.randomUUID()}$EXT.part")
+        return File(dir(context), "rec_${deviceTag}_${deviceShortId}_${stamp}_${UUID.randomUUID()}$EXT.part")
     }
 
     fun list(context: Context): List<Recording> {

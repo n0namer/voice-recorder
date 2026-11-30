@@ -7,11 +7,10 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
-import com.stargrad.voice.core.RecordingState
 import com.stargrad.voice.service.RecordingService
 
 /**
- * Invisible trampoline for one-tap start/stop from the launcher shortcut, the Quick
+ * Invisible trampoline for one-tap start from the launcher shortcut, the Quick
  * Settings tile, and the post-reboot notification. Because it's a real (if NoDisplay)
  * activity, starting the microphone foreground service from here is always allowed by the
  * OS — unlike a raw background start. Never gated by biometrics: starting a recording is
@@ -33,13 +32,7 @@ class QuickRecordActivity : ComponentActivity() {
             return
         }
 
-        if (RecordingState.recording.value) {
-            RecordingService.stop(this)
-            Toast.makeText(this, "Recording stopped", Toast.LENGTH_SHORT).show()
-        } else {
-            RecordingService.start(this)
-            Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show()
-        }
+        RecordingService.start(this)
         finish()
     }
 

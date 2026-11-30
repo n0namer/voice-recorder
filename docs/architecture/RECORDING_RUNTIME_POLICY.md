@@ -45,3 +45,16 @@ Status: implementation contract for the first always-on deployment.
 5. Cleanup deletes uploaded files older than 24 hours and oldest uploaded files when local audio exceeds 500 MiB.
 6. Cleanup never deletes pending/unconfirmed audio; when pending data exceeds the cap, the foreground notification warns.
 7. A real device test verifies file duration, size, playback, Drive size/checksum, and service state.
+
+
+## Fixed operating schedule (2026-11-30)
+
+- Capture runs daily from 12:00 local device time through 02:59:59; stop at 03:00.
+- No in-app stop control, recording enable/disable switch, or notification stop action.
+- Every finalized 5-minute segment is queued for upload over any connected network. Upload cannot be disabled in the UI.
+- Schedule is re-armed after boot and app resume. Exact alarms are used when Android grants exact-alarm access; otherwise Android may defer fallback alarms.
+- Android can still stop the app, revoke microphone permission, or enforce OS restrictions; these cannot be overridden.
+
+- Temporary pause is available from the app and automatically expires after 3 minutes; no permanent recording-off setting exists.
+- Every filename includes handset model and a short Android ID suffix; Drive appProperties and description also store the full app-scoped Android ID and model.
+- The microphone foreground service remains alive in standby outside 12:00?03:00 with the recorder released; this lets the same service resume at noon without a forbidden background microphone-service start. After a device reboot, Android requires one user tap from the resume notification to restart that service.

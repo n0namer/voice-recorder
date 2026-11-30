@@ -15,7 +15,7 @@ object DriveUploader {
      * Upload with a Drive ID generated and persisted before the network write.
      * Reusing the same ID makes retries safe if Drive accepted the upload but the response was lost.
      */
-    fun upload(drive: Drive, local: File, driveFileId: String): String {
+    fun upload(drive: Drive, local: File, driveFileId: String, sourceDeviceId: String, sourceDeviceModel: String): String {
         require(local.isFile) { "Recording does not exist: ${local.name}" }
         require(local.length() > 0L) { "Recording is empty: ${local.name}" }
         require(driveFileId.isNotBlank()) { "A pre-generated Drive file ID is required" }
@@ -29,13 +29,13 @@ object DriveUploader {
             .execute()
             .files
             ?.firstOrNull { !it.id.isNullOrBlank() }
-        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId)
+        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId, sourceDeviceId, sourceDeviceModel)
 
         try {
             drive.files().get(driveFileId).setFields("id").execute()
             // The previous request may have reached Drive even if its response was lost.
             // Update the same ID with the finalized local bytes instead of assuming it is complete.
-            return updateExisting(drive, driveFileId, local, recordingId)
+            return updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel)
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 404) throw e
         }
@@ -49,7 +49,10 @@ object DriveUploader {
             appProperties = mapOf(
                 "recording_id" to recordingId,
                 "source_file_name" to local.name,
+                "source_device_id" to sourceDeviceId,
+                "source_device_model" to sourceDeviceModel,
             )
+            description = "Source device: $sourceDeviceModel (Android ID: $sourceDeviceId)"
         }
         val content = FileContent("audio/mp4", local)
         return try {
@@ -59,18 +62,21 @@ object DriveUploader {
                 .id
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 409) throw e
-            updateExisting(drive, driveFileId, local, recordingId)
+            updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel)
         }
     }
 
-    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String): String {
+    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String, sourceDeviceId: String, sourceDeviceModel: String): String {
         val metadata = DriveFile().apply {
             name = local.name
             mimeType = "audio/mp4"
             appProperties = mapOf(
                 "recording_id" to recordingId,
                 "source_file_name" to local.name,
+                "source_device_id" to sourceDeviceId,
+                "source_device_model" to sourceDeviceModel,
             )
+            description = "Source device: $sourceDeviceModel (Android ID: $sourceDeviceId)"
         }
         return drive.files().update(id, metadata, FileContent("audio/mp4", local))
             .setFields("id,name,parents,size,mimeType")

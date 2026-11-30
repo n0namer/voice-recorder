@@ -29,6 +29,7 @@ import com.stargrad.voice.drive.DriveAuth
 import com.stargrad.voice.drive.UploadWorker
 import com.stargrad.voice.security.BiometricGate
 import com.stargrad.voice.service.RecordingService
+import com.stargrad.voice.service.RecordingSchedule
 import com.stargrad.voice.storage.Recording
 import com.stargrad.voice.storage.RecordingStore
 import com.stargrad.voice.ui.HomeScreen
@@ -48,20 +49,16 @@ class MainActivity : FragmentActivity() {
     private val unlocked = mutableStateOf(false)
     private val recordings = mutableStateOf<List<Recording>>(emptyList())
     private val driveEmail = mutableStateOf<String?>(null)
+    private val exactAlarmAllowed = mutableStateOf(false)
     private val playingName = mutableStateOf<String?>(null)
 
-    private val resumeOnBoot = mutableStateOf(false)
-    private val autoStartOnOpen = mutableStateOf(false)
-    private val autoUpload = mutableStateOf(false)
-    private val wifiOnly = mutableStateOf(true)
-    private val deleteAfterUpload = mutableStateOf(false)
 
     private var player: MediaPlayer? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted ->
-        if (granted[Manifest.permission.RECORD_AUDIO] == true) toggleRecord()
+        if (granted[Manifest.permission.RECORD_AUDIO] == true) maybeAutoStart()
     }
 
     private lateinit var driveAuthLauncher: ActivityResultLauncher<IntentSenderRequest>
@@ -86,11 +83,6 @@ class MainActivity : FragmentActivity() {
         }
 
         driveEmail.value = if (prefs.driveConnected) "Google Drive connected" else null
-        resumeOnBoot.value = prefs.resumeOnBoot
-        autoStartOnOpen.value = prefs.autoStartOnOpen
-        autoUpload.value = prefs.autoUpload
-        wifiOnly.value = prefs.wifiOnlyUpload
-        deleteAfterUpload.value = prefs.deleteAfterUpload
 
         if (!BiometricGate.isAvailable(this)) unlocked.value = true // no lock set: can't gate
 
@@ -106,22 +98,13 @@ class MainActivity : FragmentActivity() {
                         recordings = recordings.value,
                         playingName = playingName.value,
                         driveEmail = driveEmail.value,
-                        resumeOnBoot = resumeOnBoot.value,
-                        autoStartOnOpen = autoStartOnOpen.value,
-                        autoUpload = autoUpload.value,
-                        wifiOnly = wifiOnly.value,
-                        deleteAfterUpload = deleteAfterUpload.value,
-                        onToggleRecord = ::toggleRecord,
                         onPlay = ::togglePlay,
                         onDelete = ::delete,
                         onSignIn = ::startSignIn,
-                        onSignOut = ::signOut,
                         onSyncNow = ::syncNow,
-                        onSetResumeOnBoot = { prefs.resumeOnBoot = it; resumeOnBoot.value = it },
-                        onSetAutoStartOnOpen = { prefs.autoStartOnOpen = it; autoStartOnOpen.value = it },
-                        onSetAutoUpload = { prefs.autoUpload = it; autoUpload.value = it },
-                        onSetWifiOnly = { prefs.wifiOnlyUpload = it; wifiOnly.value = it },
-                        onSetDeleteAfterUpload = { prefs.deleteAfterUpload = it; deleteAfterUpload.value = it },
+                        onPauseRecording = ::pauseRecording,
+                        exactAlarmAllowed = exactAlarmAllowed.value,
+                        onRequestExactAlarm = ::requestExactAlarmAccess,
                     )
                 } else {
                     LockedScreen(onUnlock = ::authenticate)
@@ -134,6 +117,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        exactAlarmAllowed.value = RecordingSchedule.canScheduleExactAlarms(this)
+        RecordingSchedule.scheduleNext(this)
         maybeAutoStart()
         if (unlocked.value) {
             driveEmail.value = if (prefs.driveConnected) "Google Drive connected" else null
@@ -143,7 +128,7 @@ class MainActivity : FragmentActivity() {
             RecordingStore.reconcileOldUploadsOnce(this)
             val cleanup = RecordingStore.cleanup(this)
             if (cleanup.limitExceeded) Log.e("RecordingStorage", "Local audio limit exceeded; ${cleanup.pendingBytes} pending bytes retained safely")
-            if (prefs.autoUpload) UploadWorker.enqueueAll(this)
+            UploadWorker.enqueueAll(this)
         }
     }
 
@@ -168,41 +153,31 @@ class MainActivity : FragmentActivity() {
         recordings.value = RecordingStore.list(this)
     }
 
-    /**
-     * Opt-in: begin recording as soon as the app is opened/unlocked. Silently no-ops if
-     * already recording or if the mic permission hasn't been granted yet (we don't force
-     * a permission prompt on open).
-     */
+    /** Enforce the fixed daily recording window. */
     private fun maybeAutoStart() {
-        if (autoStartOnOpen.value && !RecordingState.recording.value && hasMic()) {
-            RecordingService.start(this)
+        if (!hasMic()) { permissionLauncher.launch(neededPermissions()); return }
+        // Start/retain the foreground service even outside 12:00?03:00. It remains in
+        // standby with the mic released, so the existing FGS can resume at noon without
+        // trying to create a microphone service from the background.
+        if (!RecordingState.recording.value) RecordingService.start(this)
+        else if (!RecordingSchedule.isCaptureAllowed(this)) RecordingService.stop(this)
+    }
+
+    private fun requestExactAlarmAccess() = RecordingSchedule.requestExactAlarmAccess(this)
+
+    private fun pauseRecording() {
+        if (RecordingSchedule.isWithinWindow()) {
+            RecordingSchedule.pauseForThreeMinutes(this)
+            Toast.makeText(this, "Recording paused for 3 minutes; it will resume automatically", Toast.LENGTH_LONG).show()
         }
     }
 
-    // --- recording ---------------------------------------------------------
-
-    private fun hasMic(): Boolean = ContextCompat.checkSelfPermission(
-        this, Manifest.permission.RECORD_AUDIO,
-    ) == PackageManager.PERMISSION_GRANTED
+    private fun hasMic(): Boolean = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun neededPermissions(): Array<String> = buildList {
         add(Manifest.permission.RECORD_AUDIO)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
     }.toTypedArray()
-
-    private fun toggleRecord() {
-        if (!hasMic()) {
-            permissionLauncher.launch(neededPermissions())
-            return
-        }
-        if (RecordingState.recording.value) {
-            RecordingService.stop(this)
-        } else {
-            RecordingService.start(this)
-        }
-    }
 
     // --- playback ----------------------------------------------------------
 
@@ -269,12 +244,6 @@ class MainActivity : FragmentActivity() {
         Toast.makeText(this, "Google Drive connected; pending recordings queued", Toast.LENGTH_LONG).show()
     }
 
-    private fun signOut() {
-        DriveAuth.revokeAccess(this).addOnCompleteListener {
-            prefs.driveConnected = false
-            driveEmail.value = null
-        }
-    }
     private fun syncNow() {
         if (driveEmail.value == null) {
             Toast.makeText(this, "Sign in to Drive first", Toast.LENGTH_SHORT).show()

@@ -54,12 +54,12 @@ class UploadWorker(
                     }
                 ?: throw IOException("Google Drive did not return a file ID")
 
-            val confirmedId = DriveUploader.upload(drive, file, driveFileId)
+            val confirmedId = DriveUploader.upload(
+                drive, file, driveFileId,
+                RecordingStore.sourceDeviceId(ctx), RecordingStore.sourceDeviceModel(),
+            )
             if (!RecordingStore.markUploaded(ctx, name, confirmedId)) {
                 throw IOException("Could not persist Drive upload confirmation")
-            }
-            if (prefs.deleteAfterUpload && !file.delete() && file.exists()) {
-                Log.w(TAG, "Uploaded ${file.name}, but local deletion failed")
             }
             val cleanup = RecordingStore.cleanup(ctx)
             if (cleanup.limitExceeded) Log.e(TAG, "Local storage cap exceeded; pending audio retained (${cleanup.pendingBytes} bytes)")

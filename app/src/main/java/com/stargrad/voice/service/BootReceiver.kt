@@ -24,7 +24,8 @@ class BootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_LOCKED_BOOT_COMPLETED
         ) return
-        if (!Prefs(context).resumeOnBoot) return
+        RecordingSchedule.scheduleNext(context, startImmediatelyIfInWindow = true)
+        if (!RecordingSchedule.isWithinWindow()) return
 
         createChannel(context)
         val tap = PendingIntent.getActivity(
@@ -37,7 +38,7 @@ class BootReceiver : BroadcastReceiver() {
         )
         val notification = android.app.Notification.Builder(context, CHANNEL_ID)
             .setContentTitle("Resume recording?")
-            .setContentText("Tap to start recording again after restart")
+            .setContentText("Scheduled recording is active. Tap to open Stargrad Voice if it did not resume.")
             .setSmallIcon(R.drawable.ic_record_tile)
             .setAutoCancel(true)
             .setContentIntent(tap)

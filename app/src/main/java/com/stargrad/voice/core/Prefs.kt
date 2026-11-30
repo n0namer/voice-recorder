@@ -17,17 +17,17 @@ class Prefs(context: Context) {
 
     /** Upload each finished segment automatically unless the user turns this off. */
     var autoUpload: Boolean
-        get() = sp.getBoolean(KEY_AUTO_UPLOAD, true)
-        set(value) = sp.edit().putBoolean(KEY_AUTO_UPLOAD, value).apply()
+        get() = true
+        set(value) { /* fixed on */ }
 
     /** Upload over any connected network by default; Wi-Fi-only is an explicit opt-in. */
     var wifiOnlyUpload: Boolean
-        get() = sp.getBoolean(KEY_WIFI_ONLY, false)
-        set(value) = sp.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
+        get() = false
+        set(value) { /* any connected network */ }
 
     var deleteAfterUpload: Boolean
-        get() = sp.getBoolean(KEY_DELETE_AFTER_UPLOAD, false)
-        set(value) = sp.edit().putBoolean(KEY_DELETE_AFTER_UPLOAD, value).apply()
+        get() = false
+        set(value) { /* retention policy controls deletion */ }
 
     /** True after the current Google Identity authorization flow completed successfully. */
     var driveConnected: Boolean

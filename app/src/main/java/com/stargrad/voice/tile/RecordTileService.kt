@@ -9,7 +9,7 @@ import com.stargrad.voice.QuickRecordActivity
 import com.stargrad.voice.core.RecordingState
 
 /**
- * One-tap start/stop from the Quick Settings shade — the "one-click launch". Tapping
+ * One-tap start/resume from the Quick Settings shade — the "one-click launch". Tapping
  * routes through [QuickRecordActivity] rather than starting the service directly, because
  * launching a microphone foreground service must originate from a user-visible context
  * (a tile tap alone isn't a guaranteed exemption on all OS versions); the trampoline is.
@@ -46,7 +46,7 @@ class RecordTileService : TileService() {
         val tile = qsTile ?: return
         val on = RecordingState.recording.value
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.subtitle = if (on) "Recording" else "Tap to record"
+        tile.subtitle = if (on) "Recording" else "Tap to open recorder"
         tile.updateTile()
     }
 }

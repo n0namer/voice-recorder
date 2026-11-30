@@ -29,10 +29,10 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Foreground, microphone-typed service that owns the actual recording. It keeps running
- * while the app is closed, the screen is off, and through Doze, until the user stops it.
+ * while the app is closed, the screen is off, and through Doze, during the scheduled window.
  * Recording is split into fixed-length segments so a crash loses at most one segment and
- * uploads can happen incrementally. The persistent notification is mandatory for a
- * microphone foreground service (Android 9+) and doubles as the honest "mic is live" signal.
+ * uploads can happen incrementally. A user pause lasts three minutes and then auto-resumes.
+ * The persistent notification is mandatory for a microphone foreground service.
  */
 class RecordingService : LifecycleService() {
 
@@ -40,6 +40,7 @@ class RecordingService : LifecycleService() {
     private var recorder: Recorder? = null
     private var currentFile: File? = null
     private var loopJob: Job? = null
+    private var pauseJob: Job? = null
     private var sessionStart = 0L
     private var segmentStart = 0L
     private var storageLimitExceeded = false
@@ -52,15 +53,21 @@ class RecordingService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_STOP) {
-            stopRecording()
-            return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP || !RecordingSchedule.isCaptureAllowed(this)) {
+            // Keep the microphone foreground service alive in standby. This allows the
+            // already-authorized service to resume at noon without creating a new
+            // microphone FGS from the background (blocked by Android while-in-use rules).
+            startForegroundCompat()
+            stopCaptureKeepService()
+            return START_STICKY
         }
         if (recorder == null) startRecording()
         return START_STICKY
     }
 
     private fun startRecording() {
+        pauseJob?.cancel()
+        pauseJob = null
         startForegroundCompat()
         sessionStart = SystemClock.elapsedRealtime()
         if (!beginSegment()) return // beginSegment already tore us down on failure
@@ -70,6 +77,7 @@ class RecordingService : LifecycleService() {
                 delay(1_000)
                 val now = SystemClock.elapsedRealtime()
                 RecordingState.setElapsed(now - sessionStart)
+                if (!RecordingSchedule.isCaptureAllowed(this@RecordingService)) { stopCaptureKeepService(); return@launch }
                 if (now - segmentStart >= SEGMENT_MS) rotateSegment()
                 updateNotification()
             }
@@ -87,7 +95,7 @@ class RecordingService : LifecycleService() {
             true
         } catch (e: Exception) {
             Log.e(TAG, "Could not start recording", e)
-            stopRecording()
+            stopCaptureKeepService()
             false
         }
     }
@@ -102,7 +110,7 @@ class RecordingService : LifecycleService() {
         val done = recorder?.stop()
         recorder = null
         currentFile = null
-        if (done != null && prefs.autoUpload) {
+        if (done != null) {
             // A previous app version could upload a still-growing .m4a file. Clear its
             // local confirmation and update the same Drive ID with this finalized segment.
             RecordingStore.markPending(this, done.name)
@@ -113,20 +121,29 @@ class RecordingService : LifecycleService() {
         if (storageLimitExceeded) Log.e(TAG, "Local audio limit exceeded; preserving ${storage.pendingBytes} bytes not yet confirmed in Drive")
     }
 
-    private fun stopRecording() {
+    private fun stopCaptureKeepService() {
         loopJob?.cancel()
         loopJob = null
         finishSegment()
         RecordingState.setRecording(false)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        RecordingState.setElapsed(0L)
+        updateNotification()
+        RecordingSchedule.scheduleNext(this)
+        pauseJob?.cancel()
+        pauseJob = if (RecordingSchedule.isPaused(this)) lifecycleScope.launch {
+            delay(RecordingSchedule.pauseRemainingMs(this@RecordingService))
+            if (RecordingSchedule.isCaptureAllowed(this@RecordingService) && recorder == null) startRecording()
+        } else null
     }
 
     override fun onDestroy() {
         loopJob?.cancel()
         loopJob = null
+        pauseJob?.cancel()
+        pauseJob = null
         finishSegment()
         RecordingState.setRecording(false)
+        RecordingSchedule.scheduleNext(this)
         super.onDestroy()
     }
 
@@ -155,18 +172,19 @@ class RecordingService : LifecycleService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val stopIntent = PendingIntent.getService(
-            this, 1, Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Clear Audio")
-            .setContentText(if (storageLimitExceeded) "Recording active · local storage limit exceeded; upload pending" else formatElapsed(elapsed))
+            .setContentText(when {
+                storageLimitExceeded && recorder != null -> "Recording active · local storage limit exceeded; upload pending"
+                RecordingSchedule.isPaused(this) -> "Paused temporarily · automatic resume in 3 minutes"
+                !RecordingSchedule.isWithinWindow() -> "Scheduled standby · recording window 12:00-03:00"
+                recorder != null -> "Recording · ${formatElapsed(elapsed)}"
+                else -> "Scheduled recorder ready"
+            })
             .setSmallIcon(R.drawable.ic_record_tile)
             .setOngoing(true)
             .setUsesChronometer(false)
             .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())
             .build()
     }
 
