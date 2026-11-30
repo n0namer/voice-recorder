@@ -26,15 +26,19 @@ class RecordTileService : TileService() {
         val intent = Intent(this, QuickRecordActivity::class.java)
             .setAction(QuickRecordActivity.ACTION_QUICK_RECORD)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pi = PendingIntent.getActivity(
-                this, 0, intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            startActivityAndCollapse(pi)
+            startActivityAndCollapse(pendingIntent)
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+            // The PendingIntent overload is unavailable before API 34; send the user-tap PI directly.
+            try {
+                pendingIntent.send()
+            } catch (e: PendingIntent.CanceledException) {
+                android.util.Log.e("RecordTileService", "Could not launch quick recorder", e)
+            }
         }
     }
 

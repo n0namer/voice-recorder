@@ -1,7 +1,8 @@
 package com.voicerecorder
 
 import android.Manifest
-import android.content.Intent
+import android.app.Activity
+import androidx.activity.result.IntentSenderRequest
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
@@ -18,8 +19,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.api.services.drive.DriveScopes
 import com.voicerecorder.core.Prefs
 import com.voicerecorder.core.RecordingState
 import com.voicerecorder.drive.DriveAuth
@@ -61,17 +64,28 @@ class MainActivity : FragmentActivity() {
         if (granted[Manifest.permission.RECORD_AUDIO] == true) toggleRecord()
     }
 
-    private lateinit var signInLauncher: ActivityResultLauncher<Intent>
+    private lateinit var driveAuthLauncher: ActivityResultLauncher<IntentSenderRequest>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
 
-        signInLauncher = registerForActivityResult(
-            ActivityResultContracts.StartActivityForResult(),
-        ) { result -> handleSignIn(result.data) }
+        driveAuthLauncher = registerForActivityResult(
+            ActivityResultContracts.StartIntentSenderForResult(),
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                try {
+                    val authResult = Identity.getAuthorizationClient(this)
+                        .getAuthorizationResultFromIntent(result.data)
+                    completeDriveAuthorization(authResult)
+                } catch (e: Exception) {
+                    Log.e("DriveAuth", "Drive authorization failed", e)
+                    Toast.makeText(this, "Drive authorization failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
 
-        driveEmail.value = prefs.driveAccount ?: DriveAuth.lastAccount(this)?.email
+        driveEmail.value = if (prefs.driveConnected) "Google Drive connected" else null
         resumeOnBoot.value = prefs.resumeOnBoot
         autoStartOnOpen.value = prefs.autoStartOnOpen
         autoUpload.value = prefs.autoUpload
@@ -121,6 +135,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         if (unlocked.value) {
+            driveEmail.value = if (prefs.driveConnected) "Google Drive connected" else null
             refresh()
             maybeAutoStart()
         }
@@ -219,28 +234,41 @@ class MainActivity : FragmentActivity() {
     // --- Google Drive ------------------------------------------------------
 
     private fun startSignIn() {
-        signInLauncher.launch(DriveAuth.signInClient(this).signInIntent)
+        Identity.getAuthorizationClient(this)
+            .authorize(DriveAuth.authorizationRequest())
+            .addOnSuccessListener(::completeDriveAuthorization)
+            .addOnFailureListener { error ->
+                Log.e("DriveAuth", "Could not start Drive authorization", error)
+                Toast.makeText(this, "Could not connect Google Drive", Toast.LENGTH_LONG).show()
+            }
     }
 
-    private fun handleSignIn(data: Intent?) {
-        try {
-            val account = GoogleSignIn.getSignedInAccountFromIntent(data)
-                .getResult(ApiException::class.java)
-            prefs.driveAccount = account.email
-            driveEmail.value = account.email
-            Toast.makeText(this, "Signed in as ${account.email}", Toast.LENGTH_SHORT).show()
-        } catch (e: ApiException) {
-            Log.e("DriveAuth", "Google sign-in failed: statusCode=${e.statusCode}, message=${e.message}", e)
-            Toast.makeText(this, "Drive sign-in failed (${e.statusCode})", Toast.LENGTH_LONG).show()
+    private fun completeDriveAuthorization(result: AuthorizationResult) {
+        if (result.hasResolution()) {
+            val pendingIntent = result.pendingIntent
+            if (pendingIntent == null) {
+                Toast.makeText(this, "Google did not return an authorization prompt", Toast.LENGTH_LONG).show()
+                return
+            }
+            driveAuthLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+            return
         }
+        if (result.accessToken.isNullOrBlank()) {
+            Toast.makeText(this, "Google Drive access was not granted", Toast.LENGTH_LONG).show()
+            return
+        }
+        prefs.driveConnected = true
+        driveEmail.value = "Google Drive connected"
+        if (prefs.autoUpload) UploadWorker.enqueueAll(this)
+        Toast.makeText(this, "Google Drive connected; pending recordings queued", Toast.LENGTH_LONG).show()
     }
 
     private fun signOut() {
-        DriveAuth.signInClient(this).signOut()
-        prefs.driveAccount = null
-        driveEmail.value = null
+        DriveAuth.revokeAccess(this).addOnCompleteListener {
+            prefs.driveConnected = false
+            driveEmail.value = null
+        }
     }
-
     private fun syncNow() {
         if (driveEmail.value == null) {
             Toast.makeText(this, "Sign in to Drive first", Toast.LENGTH_SHORT).show()

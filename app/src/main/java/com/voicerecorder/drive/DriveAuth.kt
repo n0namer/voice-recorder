@@ -1,51 +1,51 @@
 package com.voicerecorder.drive
 
 import android.content.Context
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
-import com.google.android.gms.auth.api.signin.GoogleSignInClient
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.auth.api.identity.RevokeAccessRequest
 import com.google.android.gms.common.api.Scope
-import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAccountCredential
+import com.google.api.client.http.HttpRequestInitializer
 import com.google.api.client.http.javanet.NetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.DriveScopes
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resumeWithException
 
-/**
- * Google sign-in + Drive client factory. We request only the narrow [DriveScopes.DRIVE_APPDATA]
- * scope, so the app can read/write nothing except its own hidden appDataFolder — recordings
- * never appear in the user's normal Drive and no other file is reachable.
- */
+/** Google Identity authorization and authenticated Drive REST client. */
 object DriveAuth {
+    private val driveScopes = listOf(Scope(DriveScopes.DRIVE_FILE))
 
-    private val SCOPES = listOf(DriveScopes.DRIVE_APPDATA)
-    private val DRIVE_SCOPE = Scope(DriveScopes.DRIVE_APPDATA)
-
-    fun signInClient(context: Context): GoogleSignInClient {
-        val opts = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestEmail()
-            .requestScopes(DRIVE_SCOPE)
+    fun authorizationRequest(): AuthorizationRequest =
+        AuthorizationRequest.builder()
+            .setRequestedScopes(driveScopes)
             .build()
-        return GoogleSignIn.getClient(context, opts)
-    }
 
-    fun lastAccount(context: Context): GoogleSignInAccount? =
-        GoogleSignIn.getLastSignedInAccount(context)
-
-    fun hasDriveScope(account: GoogleSignInAccount?): Boolean =
-        account != null && GoogleSignIn.hasPermissions(account, DRIVE_SCOPE)
-
-    /** Build an authenticated Drive client for [accountName], or null if none is set. */
-    fun driveFor(context: Context, accountName: String?): Drive? {
-        val name = accountName ?: return null
-        val credential = GoogleAccountCredential.usingOAuth2(context, SCOPES).apply {
-            selectedAccountName = name
+    /**
+     * Obtain a fresh short-lived access token for background work.
+     * Returns null when user interaction is required; the foreground UI must request consent.
+     */
+    suspend fun driveFor(context: Context): Drive? {
+        val task = Identity.getAuthorizationClient(context).authorize(authorizationRequest())
+        val result = suspendCancellableCoroutine { continuation ->
+            task.addOnSuccessListener { continuation.resumeWith(Result.success(it)) }
+            task.addOnFailureListener { continuation.resumeWithException(it) }
+        }
+        if (result.hasResolution()) return null
+        val token = result.accessToken?.takeIf { it.isNotBlank() } ?: return null
+        val initializer = HttpRequestInitializer { request ->
+            request.headers.authorization = "Bearer $token"
         }
         return Drive.Builder(
             NetHttpTransport(),
             GsonFactory.getDefaultInstance(),
-            credential,
-        ).setApplicationName("Clear Audio").build()
+            initializer,
+        ).setApplicationName("NoNamer Voice Recorder").build()
     }
+
+    fun revokeAccess(context: Context) =
+        Identity.getAuthorizationClient(context).revokeAccess(
+            RevokeAccessRequest.builder().setScopes(driveScopes).build(),
+        )
 }

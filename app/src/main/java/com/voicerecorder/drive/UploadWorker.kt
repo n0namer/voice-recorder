@@ -1,6 +1,7 @@
 package com.voicerecorder.drive
 
 import android.content.Context
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -14,13 +15,10 @@ import com.voicerecorder.core.Prefs
 import com.voicerecorder.storage.RecordingStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/**
- * Uploads one recording segment to Drive, with retry/backoff and network constraints
- * managed by WorkManager so it survives process death and picks the right moment (e.g.
- * Wi-Fi only). Enqueued on segment rotation and from the "Sync now" action.
- */
+/** Persistent, retryable upload of one finished recording to Google Drive. */
 class UploadWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -31,28 +29,50 @@ class UploadWorker(
         val ctx = applicationContext
         if (RecordingStore.isUploaded(ctx, name)) return@withContext Result.success()
         val file = RecordingStore.fileByName(ctx, name)
-            ?: return@withContext Result.success() // deleted before upload; nothing to do
+            ?: return@withContext Result.success()
 
         val prefs = Prefs(ctx)
-        val drive = DriveAuth.driveFor(ctx, prefs.driveAccount)
-            ?: return@withContext Result.retry() // not signed in yet
-
         try {
-            val driveFileId = DriveUploader.upload(drive, file)
-            RecordingStore.markUploaded(ctx, name, driveFileId)
-            if (prefs.deleteAfterUpload) file.delete()
+            val drive = DriveAuth.driveFor(ctx)
+            if (drive == null) {
+                prefs.driveConnected = false
+                return@withContext Result.retry() // user must authorize from the foreground UI
+            }
+
+            // Persist a server-generated ID before upload; retries always reuse the same ID.
+            val driveFileId = RecordingStore.driveFileId(ctx, name)
+                ?: drive.files().generateIds()
+                    .setCount(1)
+                    .setSpace("drive")
+                    .execute()
+                    .ids
+                    ?.firstOrNull()
+                    ?.also {
+                        if (!RecordingStore.setPendingDriveFileId(ctx, name, it)) {
+                            throw IOException("Could not persist generated Drive file ID")
+                        }
+                    }
+                ?: throw IOException("Google Drive did not return a file ID")
+
+            val confirmedId = DriveUploader.upload(drive, file, driveFileId)
+            if (!RecordingStore.markUploaded(ctx, name, confirmedId)) {
+                throw IOException("Could not persist Drive upload confirmation")
+            }
+            if (prefs.deleteAfterUpload && !file.delete() && file.exists()) {
+                Log.w(TAG, "Uploaded ${file.name}, but local deletion failed")
+            }
+            Log.i(TAG, "Uploaded ${file.name} to Drive file $confirmedId")
             Result.success()
         } catch (e: Exception) {
-            if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+            Log.e(TAG, "Drive upload failed for $name (attempt ${runAttemptCount + 1}); will retry", e)
+            Result.retry()
         }
     }
 
     companion object {
         const val KEY_FILE_NAME = "file_name"
         private const val TAG = "voice_upload"
-        private const val MAX_ATTEMPTS = 5
 
-        /** Queue an upload for a single recording (no-op-safe if already queued). */
         fun enqueue(context: Context, name: String) {
             val prefs = Prefs(context)
             val constraints = Constraints.Builder()
@@ -70,7 +90,6 @@ class UploadWorker(
                 .enqueueUniqueWork("upload_$name", ExistingWorkPolicy.KEEP, request)
         }
 
-        /** Queue uploads for every not-yet-uploaded recording ("Sync now"). */
         fun enqueueAll(context: Context) {
             RecordingStore.list(context)
                 .filterNot { it.uploaded }
@@ -78,4 +97,3 @@ class UploadWorker(
         }
     }
 }
-
