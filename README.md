@@ -56,7 +56,7 @@ SHA-1). Full walkthrough: **[DRIVE_SETUP.md](DRIVE_SETUP.md)**.
 
 ## Runtime policy
 
-See [recording and retention policy](docs/architecture/RECORDING_RUNTIME_POLICY.md) for automatic start, five-minute upload segments, local retention limits, and the VAD implementation boundary. See the [retrospective audio analysis plan](docs/architecture/RETROSPECTIVE_AUDIO_ANALYSIS_PLAN.md) for the data-first transcription, timeline, speaker, iiko correlation and audit direction.
+See the [unified Stargrad Voice project plan](docs/PROJECT_PLAN.md) for the North Star, current implementation status, architecture, ordered roadmap, and DoD. The [recording runtime policy](docs/architecture/RECORDING_RUNTIME_POLICY.md) is the detailed Android capture contract.
 
 ## Architecture
 
