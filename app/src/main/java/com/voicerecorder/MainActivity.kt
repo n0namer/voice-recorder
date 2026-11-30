@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -229,7 +230,8 @@ class MainActivity : FragmentActivity() {
             driveEmail.value = account.email
             Toast.makeText(this, "Signed in as ${account.email}", Toast.LENGTH_SHORT).show()
         } catch (e: ApiException) {
-            Toast.makeText(this, "Drive sign-in failed", Toast.LENGTH_SHORT).show()
+            Log.e("DriveAuth", "Google sign-in failed: statusCode=${e.statusCode}, message=${e.message}", e)
+            Toast.makeText(this, "Drive sign-in failed (${e.statusCode})", Toast.LENGTH_LONG).show()
         }
     }
 

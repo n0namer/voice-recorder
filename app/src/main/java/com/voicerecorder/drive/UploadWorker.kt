@@ -38,8 +38,8 @@ class UploadWorker(
             ?: return@withContext Result.retry() // not signed in yet
 
         try {
-            DriveUploader.upload(drive, file)
-            RecordingStore.markUploaded(ctx, name)
+            val driveFileId = DriveUploader.upload(drive, file)
+            RecordingStore.markUploaded(ctx, name, driveFileId)
             if (prefs.deleteAfterUpload) file.delete()
             Result.success()
         } catch (e: Exception) {
@@ -78,3 +78,4 @@ class UploadWorker(
         }
     }
 }
+
