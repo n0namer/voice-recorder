@@ -14,11 +14,11 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.stargrad.camera"
+    namespace = "com.stargrad.voice"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.stargrad.camera"
+        applicationId = "com.stargrad.voice"
         minSdk = 31
         targetSdk = 35
         versionCode = 1

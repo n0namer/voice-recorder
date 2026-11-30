@@ -1,4 +1,4 @@
-package com.stargrad.camera.core
+package com.stargrad.voice.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

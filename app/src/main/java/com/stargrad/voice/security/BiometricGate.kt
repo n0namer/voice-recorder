@@ -1,4 +1,4 @@
-package com.stargrad.camera.security
+package com.stargrad.voice.security
 
 import android.content.Context
 import androidx.biometric.BiometricManager

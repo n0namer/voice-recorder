@@ -1,4 +1,4 @@
-package com.stargrad.camera.ui
+package com.stargrad.voice.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import com.stargrad.camera.storage.Recording
+import com.stargrad.voice.storage.Recording
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale

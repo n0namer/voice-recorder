@@ -1,8 +1,9 @@
-# Recorder
+# Stargrad Voice
 
-**A private, secure personal voice recorder for Android.** Record hands-free in the
-background, start in one tap, keep your recordings behind a biometric lock, and back
-them up to a private Google Drive folder.
+**A reusable voice-recording product for Android.** Record hands-free in the background,
+start in one tap, keep recordings behind a biometric lock, and back them up to a
+visible Google Drive folder. Client-specific deployments are isolated; see
+[CLIENT_DEPLOYMENT.md](CLIENT_DEPLOYMENT.md).
 
 <p align="center">
   <img src="play-store-assets/icon-512.png" width="120" alt="Recorder icon" />
@@ -23,8 +24,8 @@ them up to a private Google Drive folder.
 - 🔒 **Biometric lock** — the app (playback, list, settings, Drive) is gated by
   `BiometricPrompt` (fingerprint/face, or device PIN as fallback). The window is
   `FLAG_SECURE`, so recordings can't be screenshotted or previewed in Recents.
-- ☁️ **Google Drive backup** — uploads to the private **appDataFolder** (invisible in
-  your normal Drive), with Wi-Fi-only, auto-upload, and delete-after-upload options.
+- ☁️ **Google Drive backup** — uploads to the visible **My Drive / Stargrad Voice**
+  folder, with Wi-Fi-only, auto-upload, and delete-after-upload options.
 - 🎨 Jetpack Compose UI with Material 3 dynamic color.
 
 ## Transparency
@@ -40,8 +41,9 @@ live.
 Native Kotlin + Gradle. Requires the Android SDK and JDK 17.
 
 ```powershell
-git clone https://github.com/shivarya/voice-recorder.git
+git clone https://github.com/n0namer/voice-recorder.git
 cd voice-recorder
+# Android applicationId: com.stargrad.voice
 # set your SDK path (create local.properties):  sdk.dir=C:\\path\\to\\Android\\Sdk
 .\gradlew.bat assembleDebug
 adb install -r app\build\outputs\apk\debug\app-debug.apk

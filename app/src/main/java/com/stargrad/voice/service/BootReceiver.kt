@@ -1,4 +1,4 @@
-package com.stargrad.camera.service
+package com.stargrad.voice.service
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -6,9 +6,9 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.stargrad.camera.QuickRecordActivity
-import com.stargrad.camera.R
-import com.stargrad.camera.core.Prefs
+import com.stargrad.voice.QuickRecordActivity
+import com.stargrad.voice.R
+import com.stargrad.voice.core.Prefs
 
 /**
  * Resumes recording after a reboot — but note: Android 12+ forbids starting a

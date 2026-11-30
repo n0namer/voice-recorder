@@ -1,11 +1,11 @@
-# Stargrad Camera — Google Drive setup
+# Stargrad Voice — Google Drive setup
 
-The app uploads original `.m4a` recordings into a visible **Stargrad Camera** folder in the user's My Drive. The folder is created automatically on the first upload.
+The app uploads original `.m4a` recordings into a visible **Stargrad Voice** folder in the user's My Drive. The folder is created automatically on the first upload.
 
 ## Android application identity
 
-- Application ID / Android OAuth package: `com.stargrad.camera`
-- Kotlin namespace: `com.stargrad.camera`
+- Application ID / Android OAuth package: `com.stargrad.voice`
+- Kotlin namespace: `com.stargrad.voice`
 - OAuth scope: `https://www.googleapis.com/auth/drive.file`
 - Debug SHA-1 on VP49: `DA:45:67:72:C6:A3:2C:7B:38:F5:BC:0F:9A:1E:79:EC:14:13:AE:4D`
 - Release SHA-1 (release keystore): `EB:10:13:13:02:4E:AB:AE:09:3F:21:D1:CF:7D:DB:25:77:0B:ED:B1`
@@ -19,7 +19,7 @@ Register an Android OAuth client using the exact package above and the SHA-1 for
 3. Enable **Google Drive API**.
 4. Configure the OAuth consent screen. If the app is in Testing mode, add the Google account used on the phone as a test user.
 5. Add the OAuth scope `https://www.googleapis.com/auth/drive.file`.
-6. Under Credentials, create an **Android OAuth client** with package `com.stargrad.camera` and the SHA-1 matching the installed build.
+6. Under Credentials, create an **Android OAuth client** with package `com.stargrad.voice` and the SHA-1 matching the installed build.
 7. Confirm the Android OAuth client and Drive API are in the same Cloud project.
 
 No client secret or Google service-account key belongs in this Android repository.
@@ -44,6 +44,6 @@ The app uses Google Identity Services AuthorizationClient and obtains a fresh sh
 | `ApiException: 10` / `DEVELOPER_ERROR` | Android OAuth client package name or signing SHA-1 does not match the installed APK, or the wrong Cloud project is selected. |
 | Sign-in succeeds but upload returns 403 | Confirm Drive API is enabled and `drive.file` is present in the OAuth consent configuration and was granted by the account. |
 | Upload remains queued | Check internet connectivity and the Wi-Fi-only setting. WorkManager retries failed uploads with exponential backoff. |
-| File is not visible in Drive | Open **My Drive → Stargrad Camera**. |
+| File is not visible in Drive | Open **My Drive → Stargrad Voice**. |
 
-Older files in the former app's `appDataFolder` are not automatically migrated. New uploads use the visible Stargrad Camera folder.
+Older files in the former app's `appDataFolder` are not automatically migrated. New uploads use the visible Stargrad Voice folder.

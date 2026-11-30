@@ -1,4 +1,4 @@
-package com.stargrad.camera.drive
+package com.stargrad.voice.drive
 
 import android.content.Context
 import android.util.Log
@@ -11,8 +11,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.stargrad.camera.core.Prefs
-import com.stargrad.camera.storage.RecordingStore
+import com.stargrad.voice.core.Prefs
+import com.stargrad.voice.storage.RecordingStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
