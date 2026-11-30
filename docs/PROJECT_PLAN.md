@@ -265,7 +265,8 @@ rec_mid4153_dt20261201_tm002302+0300_ms763_utc1796073782_seq00000053.m4a
 
 Нужные данные iiko (по фактической доступности):
 - открытие/создание заказа и закрытие;
-- сотрудник/официант;
+- сотрудник/официант и история назначения сотрудника на устройство (login/logout, valid_from/valid_to);
+- iikoWaiter device key (`AD:` suffix) и iiko terminal GUID — отдельно от Voice `mid`;
 - стол;
 - добавление, удаление и изменение позиций;
 - перенос заказа/стола;
@@ -332,6 +333,16 @@ C. **Заказы и действия:** Order ID/номер, Table ID, офиц
 
 **DoD:** установлена фактически работающая версия; проверены GitHub, VP49, WDA, VPS, Coolify и Qualify; исследованы OLAP и реальные API-ответы; подтверждено наличие/отсутствие Device ID, исторической привязки устройства к сотруднику, login/logout и device attribution order actions; определена историческая глубина; подготовлена evidence-backed карта доступности и минимальный план интеграции. Недоступность данных — допустимый результат; имитация доступности — нет.
 
+
+**Фактический checkpoint iiko/Aika Loader — 2026-12-01:**
+- Live `GET /api/corporation/terminals` вернул HTTP 200 и 76 записей. У 11 именованных записей есть `(AD:<numeric suffix>)` и отдельный iiko terminal GUID; те же пары были в RAW snapshot предыдущего дня.
+- `AD:<suffix>` пока только кандидат на iikoWaiter device ID. Это не подтверждённый Android ID и не Voice `mid`; GUID — отдельный iiko terminal ID.
+- WaiterServer `9.95.0.0` / Front `9.5.7018.0` обнаружены на сервере. Документация поставщика описывает регистрацию user+smartphone при login и освобождение при logout, но реальные session logs пока не получены.
+- `/api/events`, `/api/events/metadata` и `/api/employees` для текущей учётной записи возвращают HTTP 403. Это блокировка прав, не доказательство отсутствия данных.
+- `IOrder.LastChangedTerminalId` может показать последний терминал, изменивший текущий заказ; это не per-action audit и не actual actor. Для `PastOrder` поле не подтверждено.
+- В Loader уже реализован RAW snapshot stream `terminals` и он включён в default CLI stream list. Однако последняя документированная Coolify Task #3 вызывает `main --apply --iiko-only`, а не `analytics.backfill`; регулярное production-обновление terminal snapshot пока не доказано. Расписание не менялось.
+
+**Документация и evidence:** [iikoWaiter Device ID / Voice data contract](https://github.com/n0namer/iiko-olap-loader/blob/research/iiko-waiter-voice-contract-20261201/docs/WAITER_DEVICE_ID_AND_VOICE_CONTRACT.md) · [полный research plan](https://github.com/n0namer/iiko-olap-loader/blob/research/iiko-waiter-voice-contract-20261201/_bmad-output/planning-artifacts/research/iiko-waiter-device-id-research-plan-20261201.md).
 ### Этап 5. Первые бизнес-метрики и аудит стандартов
 
 **Цель:** получить полезные показатели раньше, чем будет идеальная идентификация каждого стола.
@@ -463,5 +474,7 @@ MVP считается достигнутым, когда одновременн
 
 - [Runtime recording and retention policy](architecture/RECORDING_RUNTIME_POLICY.md) — текущие правила Android-записи, сегментации, загрузки и локального хранения.
 - [Retrospective audio analysis plan](architecture/RETROSPECTIVE_AUDIO_ANALYSIS_PLAN.md) — ранее зафиксированная подробная концепция; этот единый план задаёт общий порядок и приоритеты.
+- [iikoWaiter Device ID / Voice data contract](https://github.com/n0namer/iiko-olap-loader/blob/research/iiko-waiter-voice-contract-20261201/docs/WAITER_DEVICE_ID_AND_VOICE_CONTRACT.md) — подтверждённые поля, ограничения iiko, RAW source и контракт read-only интеграции.
+- [iikoWaiter device research plan](https://github.com/n0namer/iiko-olap-loader/blob/research/iiko-waiter-voice-contract-20261201/_bmad-output/planning-artifacts/research/iiko-waiter-device-id-research-plan-20261201.md) — подробные проверки API, terminal/device evidence, blockers и следующие шаги.
 
 Изменение этапов, DoD или принятых принципов должно отражаться сначала в этом документе. Статусы реализации обновлять только по проверяемому коду, тестам и результатам на реальных устройствах.
