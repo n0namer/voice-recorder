@@ -62,6 +62,6 @@ Status: implementation contract for the first always-on deployment.
 - The microphone foreground service remains alive in standby outside 12:00?03:00 with the recorder released; this lets the same service resume at noon without a forbidden background microphone-service start. After a device reboot, Android requires one user tap from the resume notification to restart that service.
 
 
-## Retrospective analytics direction
+## Project roadmap and analytics source of truth
 
-See [RETROSPECTIVE_AUDIO_ANALYSIS_PLAN.md](RETROSPECTIVE_AUDIO_ANALYSIS_PLAN.md) for the agreed data-first approach: collect continuous raw audio from all assigned phones, reconstruct a common timeline, transcribe and reconcile speakers later, then correlate with iiko events and derive service metrics. Final dialogue/table attribution and review UI are not prerequisites for starting collection.
+The only current project roadmap, data-source strategy, transcription/diarization pipeline, speaker identification, iiko integration, visualization design, priorities and MVP DoD are maintained in [`docs/PROJECT_PLAN.md`](../PROJECT_PLAN.md). This file is limited to the Android recording runtime contract; do not maintain a separate analytics plan here.
