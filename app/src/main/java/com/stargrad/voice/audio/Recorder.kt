@@ -43,20 +43,27 @@ class Recorder(private val context: Context) {
      */
     fun stop(): File? {
         val mr = recorder ?: return null
-        val file = outputFile
+        val partFile = outputFile
         recorder = null
         outputFile = null
-        return try {
+        val captured = try {
             mr.stop()
-            mr.release()
-            file
+            partFile
         } catch (e: RuntimeException) {
             // stop() throws if start()..stop() captured no frames; discard the stub file.
             Log.w(TAG, "Discarding empty/short recording", e)
-            mr.release()
-            file?.delete()
+            partFile?.delete()
             null
+        } finally {
+            mr.release()
         }
+        if (captured == null) return null
+        val finalFile = File(captured.parentFile, captured.name.removeSuffix(".part"))
+        if (!captured.renameTo(finalFile)) {
+            Log.e(TAG, "Could not finalize recording file ${captured.name}; keeping .part file")
+            return null
+        }
+        return finalFile
     }
 
     private companion object {

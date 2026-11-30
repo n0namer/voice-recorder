@@ -12,7 +12,7 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean(KEY_RESUME_ON_BOOT, value).apply()
 
     var autoStartOnOpen: Boolean
-        get() = sp.getBoolean(KEY_AUTO_START_ON_OPEN, false)
+        get() = sp.getBoolean(KEY_AUTO_START_ON_OPEN, true)
         set(value) = sp.edit().putBoolean(KEY_AUTO_START_ON_OPEN, value).apply()
 
     /** Upload each finished segment automatically unless the user turns this off. */

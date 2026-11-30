@@ -15,9 +15,7 @@ visible Google Drive folder. Client-specific deployments are isolated; see
 
 - 🎙️ **Background recording** — a microphone foreground service keeps recording while
   the app is closed, the screen is off, and through Doze. Audio is split into
-  15-minute segments so a crash costs you at most one segment. An **opt-in
-  "auto-start when the app opens"** setting makes it begin recording the moment you
-  launch/unlock the app, for a hands-off always-on workflow.
+  5-minute segments so a crash costs you at most one 5-minute segment. Recording starts automatically when the app opens (enabled by default).
 - 🗣️ **Voice-optimized** — mono AAC (`.m4a`) at 16 kHz / 64 kbps: clear speech, small files.
 - ⚡ **One-tap start/stop** — a Quick Settings tile and a home-screen shortcut start
   recording without opening the app.
@@ -56,6 +54,10 @@ Versions: AGP 8.7.3 · Kotlin 2.0.21 · Gradle 8.14.3 · compileSdk 35 · minSdk
 Drive backup needs a one-time Google Cloud OAuth client (package name + signing
 SHA-1). Full walkthrough: **[DRIVE_SETUP.md](DRIVE_SETUP.md)**.
 
+## Runtime policy
+
+See [recording and retention policy](docs/architecture/RECORDING_RUNTIME_POLICY.md) for automatic start, five-minute upload segments, local retention limits, and the VAD implementation boundary.
+
 ## Architecture
 
 | Piece | File |
@@ -75,7 +77,7 @@ SHA-1). Full walkthrough: **[DRIVE_SETUP.md](DRIVE_SETUP.md)**.
 - **No true auto-record on boot.** Android 12+ forbids starting a microphone
   foreground service from the background, so after a reboot the app posts a
   *tap-to-resume* notification instead of silently resuming.
-- **Segment boundaries** drop a few milliseconds of audio at each 15-minute rotation.
+- **Segment boundaries** drop a few milliseconds of audio at each 5-minute rotation.
 - The biometric gate unlocks once per app session (it does not re-lock on every
   return to the foreground).
 

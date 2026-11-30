@@ -61,6 +61,8 @@ class UploadWorker(
             if (prefs.deleteAfterUpload && !file.delete() && file.exists()) {
                 Log.w(TAG, "Uploaded ${file.name}, but local deletion failed")
             }
+            val cleanup = RecordingStore.cleanup(ctx)
+            if (cleanup.limitExceeded) Log.e(TAG, "Local storage cap exceeded; pending audio retained (${cleanup.pendingBytes} bytes)")
             Log.i(TAG, "Uploaded ${file.name} to Drive file $confirmedId")
             Result.success()
         } catch (e: Exception) {
@@ -91,6 +93,8 @@ class UploadWorker(
         }
 
         fun enqueueAll(context: Context) {
+            // RecordingStore.list() only exposes finalized .m4a files; live .m4a.part
+            // segments are never eligible for upload.
             RecordingStore.list(context)
                 .filterNot { it.uploaded }
                 .forEach { enqueue(context, it.name) }

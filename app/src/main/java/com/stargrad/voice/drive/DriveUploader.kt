@@ -29,10 +29,13 @@ object DriveUploader {
             .execute()
             .files
             ?.firstOrNull { !it.id.isNullOrBlank() }
-        if (existing?.id != null) return existing.id
+        if (existing?.id != null) return updateExisting(drive, existing.id, local, recordingId)
 
         try {
-            return drive.files().get(driveFileId).setFields("id").execute().id
+            drive.files().get(driveFileId).setFields("id").execute()
+            // The previous request may have reached Drive even if its response was lost.
+            // Update the same ID with the finalized local bytes instead of assuming it is complete.
+            return updateExisting(drive, driveFileId, local, recordingId)
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 404) throw e
         }
@@ -56,8 +59,23 @@ object DriveUploader {
                 .id
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 409) throw e
-            drive.files().get(driveFileId).setFields("id").execute().id
+            updateExisting(drive, driveFileId, local, recordingId)
         }
+    }
+
+    private fun updateExisting(drive: Drive, id: String, local: File, recordingId: String): String {
+        val metadata = DriveFile().apply {
+            name = local.name
+            mimeType = "audio/mp4"
+            appProperties = mapOf(
+                "recording_id" to recordingId,
+                "source_file_name" to local.name,
+            )
+        }
+        return drive.files().update(id, metadata, FileContent("audio/mp4", local))
+            .setFields("id,name,parents,size,mimeType")
+            .execute()
+            .id
     }
 
     @Synchronized

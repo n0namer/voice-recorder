@@ -42,6 +42,7 @@ class RecordingService : LifecycleService() {
     private var loopJob: Job? = null
     private var sessionStart = 0L
     private var segmentStart = 0L
+    private var storageLimitExceeded = false
 
     override fun onCreate() {
         super.onCreate()
@@ -102,8 +103,14 @@ class RecordingService : LifecycleService() {
         recorder = null
         currentFile = null
         if (done != null && prefs.autoUpload) {
+            // A previous app version could upload a still-growing .m4a file. Clear its
+            // local confirmation and update the same Drive ID with this finalized segment.
+            RecordingStore.markPending(this, done.name)
             UploadWorker.enqueue(this, done.name)
         }
+        val storage = RecordingStore.cleanup(this)
+        storageLimitExceeded = storage.limitExceeded
+        if (storageLimitExceeded) Log.e(TAG, "Local audio limit exceeded; preserving ${storage.pendingBytes} bytes not yet confirmed in Drive")
     }
 
     private fun stopRecording() {
@@ -118,8 +125,7 @@ class RecordingService : LifecycleService() {
     override fun onDestroy() {
         loopJob?.cancel()
         loopJob = null
-        recorder?.stop()
-        recorder = null
+        finishSegment()
         RecordingState.setRecording(false)
         super.onDestroy()
     }
@@ -155,7 +161,7 @@ class RecordingService : LifecycleService() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Clear Audio")
-            .setContentText(formatElapsed(elapsed))
+            .setContentText(if (storageLimitExceeded) "Recording active · local storage limit exceeded; upload pending" else formatElapsed(elapsed))
             .setSmallIcon(R.drawable.ic_record_tile)
             .setOngoing(true)
             .setUsesChronometer(false)
@@ -177,7 +183,7 @@ class RecordingService : LifecycleService() {
         private const val TAG = "RecordingService"
         private const val CHANNEL_ID = "recording"
         private const val NOTIF_ID = 7
-        private val SEGMENT_MS = TimeUnit.MINUTES.toMillis(15)
+        private val SEGMENT_MS = TimeUnit.MINUTES.toMillis(5)
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, RecordingService::class.java))

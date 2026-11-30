@@ -134,10 +134,16 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        maybeAutoStart()
         if (unlocked.value) {
             driveEmail.value = if (prefs.driveConnected) "Google Drive connected" else null
             refresh()
-            maybeAutoStart()
+            // Reconcile legacy files once, then recover any closed segments left pending
+            // after a process/network interruption. Active .part files are excluded.
+            RecordingStore.reconcileOldUploadsOnce(this)
+            val cleanup = RecordingStore.cleanup(this)
+            if (cleanup.limitExceeded) Log.e("RecordingStorage", "Local audio limit exceeded; ${cleanup.pendingBytes} pending bytes retained safely")
+            if (prefs.autoUpload) UploadWorker.enqueueAll(this)
         }
     }
 
