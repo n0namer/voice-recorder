@@ -528,3 +528,17 @@ MVP считается достигнутым, когда одновременн
 - First post-install 5-minute segment was finalized at 17:47 and the next segment started at 17:47:46. At 17:48 AudioService still reported `active? true; silenced:false`. The prior 17:00 `.part` was recovered into M4A and preserved. The current 17:47 `.part` is actively recording; do not modify it.
 - Evidence: `reports/device-setup/20261201-174004-MT15AE423121433.json`, `reports/device-setup/local-validation.json`, `reports/device-setup/20261201-mic-silenced-root-cause.md`, and `C:\Users\Public\StargradVoice\silence-investigation\post-alarm-logcat.txt`.
 - Remaining acceptance: process-death/restart and reboot recovery tests, plus a controlled known acoustic-signal test. Keep `android-08-microphone-policy-and-signal-health` open for broader signal-health/MDM/device-policy checks; do not infer those are complete from this incident's root-cause finding.
+
+
+## 12. Уточнение продуктовой цели и приоритетов (2026-12-01)
+
+Основная бизнес-цель и подробные требования зафиксированы в [BUSINESS_REQUIREMENTS.md](BUSINESS_REQUIREMENTS.md). Утверждённый результат — комплексная система контроля качества обслуживания и продаж.
+
+- Speech Evidence остаётся самостоятельным хранилищем аудио, времени, ASR и речевых свидетельств.
+- iiko/POS, заказы, столы, сотрудники, акции и скидки не являются обязательными сущностями базовой схемы речи.
+- Корреляция с внешними событиями — отдельный адаптер/аналитический слой; конкретная модель сопоставления не выбрана. Это P2, не блокирует независимый MVP контроля обслуживания.
+- Бизнес-классификация ссылается на исходную фразу и аудио; AI/ASR выводы не считаются подтверждёнными фактами без проверки и учёта уверенности.
+- Метрики требуют паспортов, знаменателей и критериев применимости. Предложение не равно продаже; временное совпадение не доказывает причинность.
+- Metabase предназначен для агрегированной аналитики; поиск, транскрипт, таймлайн и прослушивание требуют отдельного evidence-review интерфейса.
+
+Этот раздел уточняет более ранние концептуальные схемы и приоритеты. Он не означает, что POS/iiko интеграция реализована или что DDL применён к базе данных.
