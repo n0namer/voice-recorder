@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
+import com.stargrad.voice.core.CaptureSafetyPolicy
 import com.stargrad.voice.service.RecordingService
 import com.stargrad.voice.service.RecordingScheduleReceiver
 
@@ -24,12 +25,19 @@ class QuickRecordActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val hasMic = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
+        if (intent?.action != ACTION_QUICK_RECORD) {
+            Toast.makeText(this, "Invalid recording action", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
 
-        if (!hasMic) {
-            Toast.makeText(this, "Grant microphone permission first", Toast.LENGTH_LONG).show()
+        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val hasNotifications = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+        val notificationsEnabled = (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+        if (!CaptureSafetyPolicy.canStartCapture(hasMic, hasNotifications, notificationsEnabled, android.os.Build.VERSION.SDK_INT)) {
+            Toast.makeText(this, "Enable microphone and notification permissions before recording", Toast.LENGTH_LONG).show()
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             finish()
             return

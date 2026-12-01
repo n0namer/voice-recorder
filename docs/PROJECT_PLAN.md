@@ -550,3 +550,18 @@ MVP считается достигнутым, когда одновременн
 - Tests: `python -m unittest discover -s processing -p test_*.py -v` — 18 tests PASS (12 event-contract + 6 temporal-contract). `py_compile` PASS.
 - Not implemented: event extraction/classifier, DB migration, evidence-review UI, KPI scoring, or POS correlation. No database was changed.
 - Next: obtain/approve the real Stargrad service standard and sales rules; prepare a human-labelled sample; then calibrate event extraction per type and perform independent QA before enabling manager KPIs.
+
+
+## 14. Android capture safety hardening (2026-12-01)
+
+Implemented in the current hardening branch (not yet device-accepted):
+- `QuickRecordActivity` is internal-only (`exported=false`) and requires the explicit `ACTION_QUICK_RECORD` action. Existing in-app PendingIntents remain explicit component launches.
+- A shared `CaptureSafetyPolicy` requires `RECORD_AUDIO` and, on Android 13+, `POST_NOTIFICATIONS` before capture can start. The check is enforced at the main UI, quick-record trampoline, and foreground-service start boundary. This intentionally blocks capture if the persistent recording indicator cannot be shown.
+- The home screen reports `NOT RECORDING` whenever the capture state is false; it no longer claims recording is merely scheduled.
+- Failure to inspect Android's active microphone silencing state is treated as unsafe and pauses capture rather than being interpreted as a healthy microphone.
+
+Required verification before device rollout: Android unit tests, Python source regression tests, debug APK build, and a controlled install/E2E run after the S55 segment has been safely finalized. Do not auto-launch the app or interrupt an active segment.
+
+Still open (not claimed complete): audio RMS/near-silence health detection with known acoustic input; per-upload Drive size/hash readback; crash/process-death/reboot recovery E2E; explicit storage-full and permission-revocation status UX; independent security review. User recordings and `.part` files remain protected; no new deletion behavior is introduced.
+
+- Permission recovery UX: when capture is inactive, the home screen exposes a direct Android app-settings link so a user can restore microphone/notification permissions without hunting through system menus.

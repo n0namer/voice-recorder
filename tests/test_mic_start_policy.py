@@ -47,7 +47,9 @@ class MicrophoneStartPolicySourceTests(unittest.TestCase):
         self.assertIn("Automatic recording resume refused", body)
 
     def test_only_user_entry_point_grants_foreground_mic_authorization(self):
-        self.assertRegex(self.service, r"fun start\(context: Context\)\s*\{[\s\S]{0,900}?micFgsAuthorized\s*=\s*true")
+        start = re.search(r"fun start\(context: Context\)\s*\{(?P<body>[\s\S]*?)\n        }", self.service)
+        self.assertIsNotNone(start)
+        self.assertIn("micFgsAuthorized = true", start.group("body"))
         self.assertIn("fun hasAuthorizedForegroundMicService(context: Context)", self.service)
 
 

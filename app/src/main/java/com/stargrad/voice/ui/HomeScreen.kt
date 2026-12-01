@@ -37,25 +37,26 @@ import java.util.Locale
     }
 }
 
-@Composable fun HomeScreen(recording: Boolean, elapsedMs: Long, recordings: List<Recording>, storage: RecordingStore.StorageSnapshot?, onRefreshStorage: () -> Unit, playingName: String?, driveEmail: String?, onPlay: (Recording) -> Unit, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit) {
+@Composable fun HomeScreen(recording: Boolean, elapsedMs: Long, recordings: List<Recording>, storage: RecordingStore.StorageSnapshot?, onRefreshStorage: () -> Unit, playingName: String?, driveEmail: String?, onPlay: (Recording) -> Unit, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit, onOpenAppSettings: () -> Unit) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     Scaffold(bottomBar = { NavigationBar {
         NavigationBarItem(selectedTab == 0, { selectedTab = 0 }, icon = { Icon(Icons.Filled.Mic, null) }, label = { Text("Record") })
         NavigationBarItem(selectedTab == 1, { selectedTab = 1 }, icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Recordings") })
     } }) { padding ->
         Surface(Modifier.fillMaxSize().padding(padding), color = MaterialTheme.colorScheme.background) {
-            if (selectedTab == 0) RecordTab(recording, elapsedMs, driveEmail, storage, onRefreshStorage, onSignIn, onSyncNow, onPauseRecording, exactAlarmAllowed, onRequestExactAlarm) else RecordingsTab(recordings, playingName, onPlay)
+            if (selectedTab == 0) RecordTab(recording, elapsedMs, driveEmail, storage, onRefreshStorage, onSignIn, onSyncNow, onPauseRecording, exactAlarmAllowed, onRequestExactAlarm, onOpenAppSettings) else RecordingsTab(recordings, playingName, onPlay)
         }
     }
 }
 
-@Composable private fun RecordTab(recording: Boolean, elapsedMs: Long, driveEmail: String?, storage: RecordingStore.StorageSnapshot?, onRefreshStorage: () -> Unit, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit) {
+@Composable private fun RecordTab(recording: Boolean, elapsedMs: Long, driveEmail: String?, storage: RecordingStore.StorageSnapshot?, onRefreshStorage: () -> Unit, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit, onOpenAppSettings: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { onRefreshStorage(); delay(30_000) } }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Stargrad Voice", style = MaterialTheme.typography.headlineMedium) }
         item { Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(if (recording) formatElapsed(elapsedMs) else "Scheduled", style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
-            Text(if (recording) "Recording is ON" else "Recording is scheduled", style = MaterialTheme.typography.titleMedium)
+            Text(if (recording) formatElapsed(elapsedMs) else "NOT RECORDING", style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
+            Text(if (recording) "Recording is ON" else "No active recording - check microphone and notification permissions", style = MaterialTheme.typography.titleMedium, color = if (recording) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            if (!recording) OutlinedButton(onClick = onOpenAppSettings) { Text("Check app permissions") }
             Text("Daily schedule: 12:00?03:00", style = MaterialTheme.typography.bodyLarge)
             Text("Automatic 5-minute files ? automatic Google Drive upload", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (recording) OutlinedButton(onClick = onPauseRecording) { Text("Pause for 3 minutes") }

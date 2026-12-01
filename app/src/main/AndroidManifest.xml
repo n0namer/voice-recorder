@@ -45,7 +45,7 @@
         <!-- One-tap trampoline: starts/stops recording then finishes, no UI, no unlock. -->
         <activity
             android:name=".QuickRecordActivity"
-            android:exported="true"
+            android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""

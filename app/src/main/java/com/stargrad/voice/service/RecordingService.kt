@@ -21,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import com.stargrad.voice.MainActivity
 import com.stargrad.voice.R
 import com.stargrad.voice.audio.Recorder
+import com.stargrad.voice.core.CaptureSafetyPolicy
 import com.stargrad.voice.core.Prefs
 import com.stargrad.voice.core.RecordingState
 import com.stargrad.voice.drive.UploadWorker
@@ -195,8 +196,8 @@ class RecordingService : LifecycleService() {
     private fun isCurrentMicClientSilenced(): Boolean = try {
         recorder?.isClientSilenced == true
     } catch (e: Exception) {
-        Log.e(TAG, "Could not inspect active microphone configuration", e)
-        false
+        Log.e(TAG, "Could not inspect active microphone configuration; treating microphone state as unsafe", e)
+        true
     }
 
     private fun handleMicrophoneSilenced(silenced: Boolean) {
@@ -391,6 +392,19 @@ class RecordingService : LifecycleService() {
         }
 
         fun start(context: Context) {
+            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            val hasNotifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val recordingChannel = notificationManager.getNotificationChannel(CHANNEL_ID)
+            val notificationsEnabled = notificationManager.areNotificationsEnabled() &&
+                (recordingChannel == null || recordingChannel.importance != NotificationManager.IMPORTANCE_NONE)
+            if (!CaptureSafetyPolicy.canStartCapture(hasMic, hasNotifications, notificationsEnabled, Build.VERSION.SDK_INT)) {
+                Log.w(TAG, "Capture start blocked: microphone or visible-notification permission is missing")
+                return
+            }
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .cancel(RecordingScheduleReceiver.NOTIFICATION_ID)
             if (lastMicSilenced || !hasAuthorizedForegroundMicService(context)) {

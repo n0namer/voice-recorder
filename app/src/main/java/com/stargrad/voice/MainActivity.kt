@@ -1,12 +1,16 @@
-package com.stargrad.voice
+﻿package com.stargrad.voice
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.Context
 import androidx.activity.result.IntentSenderRequest
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
@@ -24,6 +28,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.google.api.services.drive.DriveScopes
+import com.stargrad.voice.core.CaptureSafetyPolicy
 import com.stargrad.voice.core.Prefs
 import com.stargrad.voice.core.RecordingState
 import com.stargrad.voice.drive.DriveAuth
@@ -108,6 +113,7 @@ class MainActivity : FragmentActivity() {
                         onPauseRecording = ::pauseRecording,
                         exactAlarmAllowed = exactAlarmAllowed.value,
                         onRequestExactAlarm = ::requestExactAlarmAccess,
+                        onOpenAppSettings = ::openAppSettings,
                     )
                 } else {
                     LockedScreen(onUnlock = ::authenticate)
@@ -166,6 +172,10 @@ class MainActivity : FragmentActivity() {
     private fun maybeAutoStart() {
         if (!prefs.autoStartOnOpen) return
         if (!hasMic()) { permissionLauncher.launch(neededPermissions()); return }
+        if (!CaptureSafetyPolicy.canStartCapture(hasMic(), hasNotificationPermission(), areNotificationsEnabled(), Build.VERSION.SDK_INT)) {
+            Toast.makeText(this, "Enable notifications to make active recording visible", Toast.LENGTH_LONG).show()
+            return
+        }
         // Start/retain the foreground service even outside 12:00?03:00. It remains in
         // standby with the mic released, so the existing FGS can resume at noon without
         // trying to create a microphone service from the background.
@@ -175,6 +185,12 @@ class MainActivity : FragmentActivity() {
 
     private fun requestExactAlarmAccess() = RecordingSchedule.requestExactAlarmAccess(this)
 
+    private fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+        })
+    }
+
     private fun pauseRecording() {
         if (RecordingSchedule.isWithinWindow()) {
             RecordingSchedule.pauseForThreeMinutes(this)
@@ -183,6 +199,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun hasMic(): Boolean = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasNotificationPermission(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun areNotificationsEnabled(): Boolean =
+        (getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).areNotificationsEnabled()
 
     private fun neededPermissions(): Array<String> = buildList {
         add(Manifest.permission.RECORD_AUDIO)
