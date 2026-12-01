@@ -100,9 +100,10 @@ object DriveUploader {
         val content = FileContent("audio/mp4", local)
         return try {
             drive.files().create(metadata, content)
-                .setFields("id,name,parents,size,mimeType")
+                .setFields("id,name,parents,size,mimeType,md5Checksum")
                 .execute()
-                .id
+            .also { DriveUploadIntegrity.requireMatch(local, it.size, it.md5Checksum) }
+            .id
         } catch (e: GoogleJsonResponseException) {
             if (e.statusCode != 409) throw e
             updateExisting(drive, driveFileId, local, recordingId, sourceDeviceId, sourceDeviceModel, deviceShortId, sequence, orderKey, date, time, timezoneOffset, utcSeconds, localTimestamp)
@@ -147,8 +148,9 @@ object DriveUploader {
             description = "device_id_postfix=" + deviceShortId + "; mid=" + deviceShortId + "; dt=" + date + "; tm=" + timeWithTimezone + "; ms=" + millis + "; utc=" + (utcSeconds?.toString() ?: "unknown") + "; seq=" + sequence.toString().padStart(8, '0') + "; order=" + orderKey + "; model=" + sourceDeviceModel + "; Android ID=" + sourceDeviceId
         }
         return drive.files().update(id, metadata, FileContent("audio/mp4", local))
-            .setFields("id,name,parents,size,mimeType")
+            .setFields("id,name,parents,size,mimeType,md5Checksum")
             .execute()
+            .also { DriveUploadIntegrity.requireMatch(local, it.size, it.md5Checksum) }
             .id
     }
 

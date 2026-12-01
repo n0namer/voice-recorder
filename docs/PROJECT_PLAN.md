@@ -567,3 +567,22 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 - Permission recovery UX: when capture is inactive, the home screen exposes a direct Android app-settings link so a user can restore microphone/notification permissions without hunting through system menus.
 
 - Android capture safety hardening commit `3d15f020e276ed123bcd834affd6312c75cf7c98` was pushed to `n0namer/voice-recorder:fix/upload-active-segment-guard`; remote `ls-remote` readback matched. Debug APK SHA-256: `43E1F1D6B77873999859BADDC294F114D9AB8EEECD13638E02733C7BCB043A3D`. Device install/E2E remains pending safe idle capture.
+
+[executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
+
+## 15. Источник стандартов обслуживания (2026-12-01)
+
+- В Library найден источник бизнес-контекста: презентация RHA Restaurants 2026 — «Ресторан-пивоварня Старград». В ней подтверждены friendly-service подход, три ступени обратной связи (официант → хостес → менеджер), ежедневная обработка пожеланий/недочётов, внутренние стандарты и чек-листы по сервису, внешнему виду и взаимодействию с гостем, QR-обучение и двухнедельные аттестации по меню/бару/пивоварне.
+- Презентация не содержит полного waiter SOP, конкретной последовательности обслуживания, обязательных фраз, правил допродаж и формальной шкалы оценки. В поиске Library первичные QR-материалы и чек-листы пока не обнаружены.
+- Требование: получить первичные учебные материалы/чек-листы Stargrad. До этого event taxonomy v0.1 остаётся draft, а классификатор не выставляет оценки «правильно/неправильно» и рейтинги сотрудников.
+
+[executed on device: WDA-8CC9492GHJ (506ecd24-5e5f-4b19-a185-1bcc8112990a)]
+
+## 16. Drive upload integrity hardening (2026-12-01)
+
+- Drive uploads now require byte-size and MD5 checksum readback from Google Drive for both create and update/retry paths before the local recording is marked uploaded.
+- Added streaming checksum implementation, three Kotlin unit tests, and source regression coverage.
+- Evidence: `reports/device-setup/20261201-drive-upload-integrity.md`; Python 22/22, Kotlin JUnitCore 33/33, debug APK build PASS.
+- Device acceptance remains pending: S55 had an active, non-silenced microphone client and a live `.part` segment during validation, so the new APK was not installed. Existing 176 local uploaded markers are not treated as server-side checksum verification.
+
+[executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
