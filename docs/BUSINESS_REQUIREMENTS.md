@@ -178,6 +178,7 @@ Metabase подходит для агрегированных KPI. Прослу�
 - [Единый план проекта и North Star](PROJECT_PLAN.md)
 - [Контракт временных данных речи](TEMPORAL_SPEECH_DATA_CONTRACT.md)
 - [Матрица захвата и данных](VOICE_CAPTURE_AND_DATA_MATRIX.md)
+- [Таксономия речевых событий](SPEECH_INTELLIGENCE_TAXONOMY.md) — черновой контракт, не стандарт обслуживания.
 - [Сводка ASR batch](NOTEBOOKLM_ASR_BATCH_SUMMARY.md)
 - [Архитектурная заметка NotebookLM](NOTEBOOKLM_ARCHITECTURE_NOTE.md)
 - [Развёртывание для клиентов](../CLIENT_DEPLOYMENT.md)
