@@ -49,6 +49,16 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 Versions: AGP 8.7.3 · Kotlin 2.0.21 · Gradle 8.14.3 · compileSdk 35 · minSdk 31 · targetSdk 35.
 
+## One-run device setup
+
+- Windows: double-click STARGRAD_VOICE_SETUP.cmd; if Python 3 is missing, the launcher attempts a per-user winget install.
+- macOS/Linux: run sh STARGRAD_VOICE_SETUP.sh (Python 3 required).
+- The menu has three actions: Prepare computer, Install and test phone, and Local tests and build.
+- Local tests/build are recorded against a source fingerprint and APK SHA-256. Phone setup skips them while both remain unchanged; changed source or APK requires a fresh local validation.
+- Phone setup refuses to update during an active recording, safely installs/updates with adb install -r, checks Android permissions and battery restrictions, then exercises the real WorkManager upload path with one synthetic queue item and byte-for-byte Google Drive readback. Only that synthetic item is cleaned up; user recordings and queue entries are untouched.
+- The debug upload probe is not a real microphone/AAC or long-shift test. Offline recovery, reboot recovery, and long-duration retention remain separate device E2E checks.
+- Full details and safety boundaries: [docs/DEVICE_SETUP_ASSISTANT.md](docs/DEVICE_SETUP_ASSISTANT.md).
+
 ## Google Drive setup
 
 Drive backup needs a one-time Google Cloud OAuth client (package name + signing
@@ -56,7 +66,7 @@ SHA-1). Full walkthrough: **[DRIVE_SETUP.md](DRIVE_SETUP.md)**.
 
 ## Runtime policy
 
-See the [unified Stargrad Voice project plan](docs/PROJECT_PLAN.md) for the North Star, current implementation status, architecture, ordered roadmap, and DoD. The [recording runtime policy](docs/architecture/RECORDING_RUNTIME_POLICY.md) is the detailed Android capture contract.
+See the [unified Stargrad Voice project plan](docs/PROJECT_PLAN.md) for the North Star, architecture, implementation status, roadmap, and DoD. Business goals, requirements, KPI definitions, open questions, and the decision log are maintained in [docs/BUSINESS_REQUIREMENTS.md](docs/BUSINESS_REQUIREMENTS.md). The [recording runtime policy](docs/architecture/RECORDING_RUNTIME_POLICY.md) is the detailed Android capture contract.
 
 ## Architecture
 
