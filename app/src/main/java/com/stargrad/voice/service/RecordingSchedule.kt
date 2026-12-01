@@ -26,6 +26,12 @@ object RecordingSchedule {
         return hour >= 12 || hour < 3
     }
 
+    fun shouldOfferBootResume(resumeOnBoot: Boolean, withinWindow: Boolean = isWithinWindow()): Boolean =
+        resumeOnBoot && withinWindow
+
+    /** A scheduled broadcast may resume an already-authorized mic FGS, but must never create one in background. */
+    fun requiresUserActionToStartMicrophone(hasAuthorizedForegroundMicService: Boolean): Boolean = !hasAuthorizedForegroundMicService
+
     fun canScheduleExactAlarms(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

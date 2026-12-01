@@ -24,8 +24,8 @@ class BootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_LOCKED_BOOT_COMPLETED
         ) return
-        RecordingSchedule.scheduleNext(context, startImmediatelyIfInWindow = true)
-        if (!RecordingSchedule.isWithinWindow()) return
+        RecordingSchedule.scheduleNext(context)
+        if (!RecordingSchedule.shouldOfferBootResume(Prefs(context).resumeOnBoot)) return
 
         createChannel(context)
         val tap = PendingIntent.getActivity(

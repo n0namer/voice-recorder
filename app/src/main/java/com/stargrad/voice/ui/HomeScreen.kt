@@ -7,7 +7,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
@@ -21,6 +20,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.stargrad.voice.storage.Recording
+import com.stargrad.voice.storage.RecordingStore
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -36,19 +37,20 @@ import java.util.Locale
     }
 }
 
-@Composable fun HomeScreen(recording: Boolean, elapsedMs: Long, recordings: List<Recording>, playingName: String?, driveEmail: String?, onPlay: (Recording) -> Unit, onDelete: (Recording) -> Unit, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit) {
+@Composable fun HomeScreen(recording: Boolean, elapsedMs: Long, recordings: List<Recording>, storage: RecordingStore.StorageSnapshot?, onRefreshStorage: () -> Unit, playingName: String?, driveEmail: String?, onPlay: (Recording) -> Unit, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     Scaffold(bottomBar = { NavigationBar {
         NavigationBarItem(selectedTab == 0, { selectedTab = 0 }, icon = { Icon(Icons.Filled.Mic, null) }, label = { Text("Record") })
         NavigationBarItem(selectedTab == 1, { selectedTab = 1 }, icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Recordings") })
     } }) { padding ->
         Surface(Modifier.fillMaxSize().padding(padding), color = MaterialTheme.colorScheme.background) {
-            if (selectedTab == 0) RecordTab(recording, elapsedMs, driveEmail, onSignIn, onSyncNow, onPauseRecording, exactAlarmAllowed, onRequestExactAlarm) else RecordingsTab(recordings, playingName, onPlay, onDelete)
+            if (selectedTab == 0) RecordTab(recording, elapsedMs, driveEmail, storage, onRefreshStorage, onSignIn, onSyncNow, onPauseRecording, exactAlarmAllowed, onRequestExactAlarm) else RecordingsTab(recordings, playingName, onPlay)
         }
     }
 }
 
-@Composable private fun RecordTab(recording: Boolean, elapsedMs: Long, driveEmail: String?, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit) {
+@Composable private fun RecordTab(recording: Boolean, elapsedMs: Long, driveEmail: String?, storage: RecordingStore.StorageSnapshot?, onRefreshStorage: () -> Unit, onSignIn: () -> Unit, onSyncNow: () -> Unit, onPauseRecording: () -> Unit, exactAlarmAllowed: Boolean, onRequestExactAlarm: () -> Unit) {
+    LaunchedEffect(Unit) { while (true) { onRefreshStorage(); delay(30_000) } }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Stargrad Voice", style = MaterialTheme.typography.headlineMedium) }
         item { Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -58,6 +60,7 @@ import java.util.Locale
             Text("Automatic 5-minute files ? automatic Google Drive upload", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (recording) OutlinedButton(onClick = onPauseRecording) { Text("Pause for 3 minutes") }
         } } }
+        item { StorageCard(storage) }
         if (!exactAlarmAllowed) item { Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Precise recording schedule", style = MaterialTheme.typography.titleMedium)
             Text("Android may delay 12:00 / 03:00 alarms until exact-alarm access is allowed.", style = MaterialTheme.typography.bodySmall)
@@ -73,20 +76,43 @@ import java.util.Locale
     }
 }
 
-@Composable private fun RecordingsTab(recordings: List<Recording>, playingName: String?, onPlay: (Recording) -> Unit, onDelete: (Recording) -> Unit) {
+
+@Composable private fun StorageCard(storage: RecordingStore.StorageSnapshot?) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Phone storage", style = MaterialTheme.typography.titleMedium)
+            if (storage == null) {
+                Text("Reading storage…", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("Free on phone: ${formatSize(storage.availableDeviceBytes)} / ${formatSize(storage.totalDeviceBytes)}")
+                Text("Audio kept locally: ${storage.recordingsCount} files · ${formatSize(storage.recordingsBytes)} / ${formatSize(RecordingStore.MAX_LOCAL_BYTES)}")
+                Text("Resume threshold: ${formatSize(RecordingStore.MAX_LOCAL_BYTES - com.stargrad.voice.storage.StoragePolicy.RESUME_HEADROOM_BYTES)} local audio")
+                Text("Waiting for Google Drive: ${storage.pendingCount} files · ${formatSize(storage.pendingBytes)}")
+                Text("Drive-confirmed local copies: ${storage.uploadedCount} files · ${formatSize(storage.uploadedBytes)}")
+                Text("Protected free-space reserve: ${formatSize(storage.reserveBytes)}")
+                Text("Device ID postfix: ${storage.deviceIdPostfix}", style = MaterialTheme.typography.bodySmall)
+                if (!storage.canResumeRecording) {
+                    Text("Storage guard: recording pauses at the hard limit. It resumes after the pending queue drops below the resume threshold and free space recovers. Unuploaded audio is preserved.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Uploaded local cache copies may be cleaned automatically; original recordings in Google Drive are not deleted.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+@Composable private fun RecordingsTab(recordings: List<Recording>, playingName: String?, onPlay: (Recording) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Recordings", style = MaterialTheme.typography.titleMedium) }
         if (recordings.isEmpty()) item { Text("No recordings yet.", style = MaterialTheme.typography.bodyMedium) }
-        items(recordings, key = { it.name }) { rec -> RecordingRow(rec, rec.name == playingName, { onPlay(rec) }, { onDelete(rec) }) }
+        items(recordings, key = { it.name }) { rec -> RecordingRow(rec, rec.name == playingName, { onPlay(rec) }) }
     }
 }
 
-@Composable private fun RecordingRow(rec: Recording, playing: Boolean, onPlay: () -> Unit, onDelete: () -> Unit) {
+@Composable private fun RecordingRow(rec: Recording, playing: Boolean, onPlay: () -> Unit) {
     Card(Modifier.fillMaxWidth()) { Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onPlay) { Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, "Play") }
         Column(Modifier.weight(1f)) { Text(rec.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1); Text("${formatDate(rec.lastModified)} ? ${formatSize(rec.sizeBytes)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         UploadBadge(rec.uploaded)
-        IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete") }
     } }
 }
 

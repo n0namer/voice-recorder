@@ -17,6 +17,9 @@ class Recorder(private val context: Context) {
 
     val isRecording: Boolean get() = recorder != null
 
+    /** Android-reported microphone mute state for this exact MediaRecorder instance. */
+    val isClientSilenced: Boolean get() = recorder?.activeRecordingConfiguration?.isClientSilenced == true
+
     /** Begin writing to [file]. Throws if the mic can't be acquired. */
     fun start(file: File) {
         check(recorder == null) { "Recorder already started" }
@@ -59,8 +62,13 @@ class Recorder(private val context: Context) {
         }
         if (captured == null) return null
         val finalFile = File(captured.parentFile, captured.name.removeSuffix(".part"))
+        // Embed tags before dropping .part: upload scanners must never see an untagged M4A.
+        if (!Mp4MetadataWriter.write(captured, finalFile.name)) {
+            Log.e(TAG, "Could not embed metadata; retaining audio as .part: " + captured.name)
+            return null
+        }
         if (!captured.renameTo(finalFile)) {
-            Log.e(TAG, "Could not finalize recording file ${captured.name}; keeping .part file")
+            Log.e(TAG, "Could not finalize recording; keeping .part file")
             return null
         }
         return finalFile

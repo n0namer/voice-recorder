@@ -1,6 +1,8 @@
 package com.stargrad.voice
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -8,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import com.stargrad.voice.service.RecordingService
+import com.stargrad.voice.service.RecordingScheduleReceiver
 
 /**
  * Invisible trampoline for one-tap start from the launcher shortcut, the Quick
@@ -32,6 +35,8 @@ class QuickRecordActivity : ComponentActivity() {
             return
         }
 
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(RecordingScheduleReceiver.NOTIFICATION_ID)
         RecordingService.start(this)
         finish()
     }

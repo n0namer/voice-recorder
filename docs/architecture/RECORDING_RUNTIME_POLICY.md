@@ -9,6 +9,10 @@ Status: implementation contract for the first always-on deployment.
 - Recording is a continuous timeline. Silence is retained; voice detection must never gate capture in this phase.
 - The Android microphone foreground service and its persistent notification are the source of truth for live recording state.
 - A process restart should recover through the existing sticky foreground service behavior where Android permits it. A reboot still requires the OS-compliant user tap-to-resume flow.
+- `RecordingScheduleReceiver` must never create a new microphone foreground service from an AlarmManager/background broadcast. It may send START/RESUME only to an already-running, user-authorized foreground microphone service.
+- If the scheduled alarm fires and that foreground service is absent, post a persistent notification with a user-action PendingIntent to `QuickRecordActivity`; do not start capture in background and do not create a silent segment.
+- Monitor `Recorder.isClientSilenced` / `AudioRecordingConfiguration.isClientSilenced`. If Android reports the app's active microphone client silenced, stop capture promptly, preserve/finalize any valid partial segment, set recording state false, and show a notification requiring a user action to restart the service from a visible activity.
+- `RECORD_AUDIO` permission being granted is not proof of usable input. AppOps `foreground` mode and AudioService client-silenced state must be considered; MDM/global privacy switches are separate checks.
 
 ## Segments and upload
 
@@ -18,15 +22,16 @@ Status: implementation contract for the first always-on deployment.
 - Local upload confirmation is persisted only after Drive confirms the write.
 - Keep local originals until cleanup policy permits deletion.
 
-## Local retention
+## Deletion authority and retention
 
-- Maximum local audio footprint: 500 MiB (524,288,000 bytes).
-- Maximum local age: 24 hours.
-- Cleanup runs on app resume, after each segment rotation, and after successful upload.
-- Delete only files whose Drive upload is confirmed; remove oldest eligible files first to enforce both age and size limits.
-- Never delete the active `.part` file or any file whose upload is pending/unconfirmed.
-- If pending/unconfirmed files alone exceed 500 MiB, preserve them and raise a persistent recording notification warning. The cap is therefore a cleanup target, not permission to destroy the only copy of audio.
-- Cloud retention is not automatically limited by this local policy.
+- Employee-facing Android UI must not provide a delete action for recordings. Hiding a button alone is insufficient: employee actions must be denied by the storage/API contract.
+- Deletion of a cloud original is an administrator-only operation through a separately authenticated and audited admin process. Do not implement an admin secret or shared PIN in the APK.
+- Cloud originals are immutable by default. If a secure admin deletion path and approved retention policy are not available, do not delete cloud originals.
+- Local cache cleanup is distinct from deleting the cloud original. It may remove only a verified Drive-confirmed local copy, and only under a retention policy explicitly approved by the data owner/admin.
+- Never delete active .part files, pending/unconfirmed uploads, failed uploads, quarantined files, or the only known copy of a recording.
+- Automatic cleanup is not an employee capability; it must follow the approved admin retention configuration, be auditable, and report what it removed.
+- `RecordingStore.cleanup()` is observation-only until the data owner approves a retention/deletion policy. It must not delete local or cloud audio. The `RetentionPolicy` selector is not wired into production cleanup.
+- The current 1.5 GiB local recording cap and device free-space reserve are safety guards, not an approved retention period or deletion policy. They may pause capture and surface warnings; they must never trigger deletion.
 
 ## Voice activity detection (next phase)
 
@@ -42,9 +47,11 @@ Status: implementation contract for the first always-on deployment.
 2. A 15-minute run produces three finalized segments, approximately five minutes each.
 3. Active `.part` files are never uploaded.
 4. A network outage leaves closed segments queued and intact; reconnection uploads them without duplicate Drive objects.
-5. Cleanup deletes uploaded files older than 24 hours and oldest uploaded files when local audio exceeds 500 MiB.
-6. Cleanup never deletes pending/unconfirmed audio; when pending data exceeds the cap, the foreground notification warns.
-7. A real device test verifies file duration, size, playback, Drive size/checksum, and service state.
+5. No employee-facing action can delete a recording; admin deletion is separately authenticated, reasoned and audited.
+6. Cloud originals are not deleted by local cache cleanup. Local cleanup runs only under an approved admin retention policy and only for byte-verified Drive-confirmed copies.
+7. Active, pending, failed, quarantined and only-copy audio is never removed; low storage raises a warning.
+8. A real device test verifies file duration, size, local playback, Drive readback checksum and playback, and service state.
+9. A scheduled alarm never starts a new microphone FGS from background; it resumes only an already-running user-authorized FGS or posts a tap-to-start notification. `isClientSilenced=true` stops capture and raises a visible warning instead of producing more silent segments.
 
 
 ## Fixed operating schedule (2026-11-30)
@@ -56,7 +63,7 @@ Status: implementation contract for the first always-on deployment.
 - Android can still stop the app, revoke microphone permission, or enforce OS restrictions; these cannot be overridden.
 
 - Temporary pause is available from the app and automatically expires after 3 minutes; no permanent recording-off setting exists.
-- Canonical filename: rec_mid<device4>_dt<yyyyMMdd>_tm<HHmmss+HHMM or HHmmss-HHMM>_ms<SSS>_utc<Unix epoch seconds>_seq<sequence8>.m4a. Example: rec_mid4153_dt20261201_tm002302+0300_ms763_utc1796073782_seq00000053.m4a. The numeric UTC offset is embedded in the time field; the colon is omitted because Windows filenames do not permit it. Every field is self-labelled, so parsing is independent of field order. <device4> is the last four characters of the app-scoped Android ID (not the SIM phone number); the full Android ID and handset model remain in Drive metadata.
+- Canonical filename for new recordings: `rec_mid<device6>_dt<yyyyMMdd>_tm<HHmmss+HHMM or HHmmss-HHMM>_ms<SSS>_utc<Unix epoch seconds>_seq<sequence8>.m4a`. Example: `rec_midA1B2C3_dt20261201_tm002302+0300_ms763_utc1796073782_seq00000053.m4a`. New files use the last six characters of the app-scoped Android ID; legacy four-character IDs and previously deployed combined-date/time names remain parseable. The numeric UTC offset is embedded in the time field; the colon is omitted because Windows filenames do not permit it. Every field is self-labelled, so parsing is independent of field order. The full Android ID and handset model remain in Drive metadata.
 - Segment sequence is monotonic per handset and persisted in app preferences. Drive appProperties retain source device, sequence, local date/time, milliseconds, timezone offset, timezone ID, UTC epoch seconds and segment order key. Cross-device timeline uses UTC epoch seconds plus milliseconds; per-device ordering/gap detection uses numeric seq, not Drive listing/upload order. Legacy compact filenames remain parseable.
 - Recording start time is captured at segment creation. Drive upload/creation time and server ingestion time are separate metadata and must never be substituted for audio start time.
 - The microphone foreground service remains alive in standby outside 12:00?03:00 with the recorder released; this lets the same service resume at noon without a forbidden background microphone-service start. After a device reboot, Android requires one user tap from the resume notification to restart that service.

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import androidx.activity.result.IntentSenderRequest
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
@@ -48,6 +49,7 @@ class MainActivity : FragmentActivity() {
 
     private val unlocked = mutableStateOf(false)
     private val recordings = mutableStateOf<List<Recording>>(emptyList())
+    private val storageSnapshot = mutableStateOf<RecordingStore.StorageSnapshot?>(null)
     private val driveEmail = mutableStateOf<String?>(null)
     private val exactAlarmAllowed = mutableStateOf(false)
     private val playingName = mutableStateOf<String?>(null)
@@ -96,10 +98,11 @@ class MainActivity : FragmentActivity() {
                         recording = isRecording,
                         elapsedMs = elapsed,
                         recordings = recordings.value,
+                        storage = storageSnapshot.value,
+                        onRefreshStorage = ::refreshStorage,
                         playingName = playingName.value,
                         driveEmail = driveEmail.value,
                         onPlay = ::togglePlay,
-                        onDelete = ::delete,
                         onSignIn = ::startSignIn,
                         onSyncNow = ::syncNow,
                         onPauseRecording = ::pauseRecording,
@@ -123,11 +126,13 @@ class MainActivity : FragmentActivity() {
         if (unlocked.value) {
             driveEmail.value = if (prefs.driveConnected) "Google Drive connected" else null
             refresh()
+            refreshStorage()
             // Reconcile legacy files once, then recover any closed segments left pending
             // after a process/network interruption. Active .part files are excluded.
             RecordingStore.reconcileOldUploadsOnce(this)
             val cleanup = RecordingStore.cleanup(this)
             if (cleanup.limitExceeded) Log.e("RecordingStorage", "Local audio limit exceeded; ${cleanup.pendingBytes} pending bytes retained safely")
+            refreshStorage()
             UploadWorker.enqueueAll(this)
         }
     }
@@ -153,8 +158,13 @@ class MainActivity : FragmentActivity() {
         recordings.value = RecordingStore.list(this)
     }
 
+    private fun refreshStorage() {
+        storageSnapshot.value = RecordingStore.storageSnapshot(this)
+    }
+
     /** Enforce the fixed daily recording window. */
     private fun maybeAutoStart() {
+        if (!prefs.autoStartOnOpen) return
         if (!hasMic()) { permissionLauncher.launch(neededPermissions()); return }
         // Start/retain the foreground service even outside 12:00?03:00. It remains in
         // standby with the mic released, so the existing FGS can resume at noon without
@@ -187,16 +197,53 @@ class MainActivity : FragmentActivity() {
             return
         }
         stopPlayback()
-        try {
-            player = MediaPlayer().apply {
-                setDataSource(rec.file.absolutePath)
-                setOnCompletionListener { stopPlayback() }
-                prepare()
-                start()
+
+        val candidate = MediaPlayer()
+        player = candidate
+        playingName.value = rec.name
+        candidate.setOnPreparedListener { prepared ->
+            if (player !== candidate) {
+                prepared.release()
+            } else {
+                try {
+                    prepared.start()
+                } catch (e: Exception) {
+                    Log.e("AudioPlayback", "Could not start " + rec.name, e)
+                    stopPlayback()
+                    Toast.makeText(this, "Playback start failed: " + e.javaClass.simpleName, Toast.LENGTH_LONG).show()
+                }
             }
-            playingName.value = rec.name
+        }
+        candidate.setOnCompletionListener {
+            if (player === candidate) stopPlayback()
+        }
+        candidate.setOnErrorListener { _, what, extra ->
+            Log.e("AudioPlayback", "MediaPlayer error for " + rec.name + ": what=" + what + " extra=" + extra)
+            if (player === candidate) stopPlayback()
+            Toast.makeText(this, "Playback failed. Audio format or file may be invalid.", Toast.LENGTH_LONG).show()
+            true
+        }
+
+        try {
+            check(rec.file.isFile && rec.file.length() > 0L) {
+                "Recording file is missing or empty: " + rec.file.absolutePath
+            }
+            candidate.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            candidate.setDataSource(rec.file.absolutePath)
+            candidate.prepareAsync()
         } catch (e: Exception) {
-            Toast.makeText(this, "Can't play this file", Toast.LENGTH_SHORT).show()
+            Log.e("AudioPlayback", "Could not prepare recording " + rec.name + " (" + rec.file.length() + " bytes)", e)
+            if (player === candidate) {
+                player = null
+                playingName.value = null
+            }
+            candidate.release()
+            Toast.makeText(this, "Could not open this audio file.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -204,12 +251,6 @@ class MainActivity : FragmentActivity() {
         player?.release()
         player = null
         playingName.value = null
-    }
-
-    private fun delete(rec: Recording) {
-        if (playingName.value == rec.name) stopPlayback()
-        RecordingStore.delete(this, rec.name)
-        refresh()
     }
 
     // --- Google Drive ------------------------------------------------------

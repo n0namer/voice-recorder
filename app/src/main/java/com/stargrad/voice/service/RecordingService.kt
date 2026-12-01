@@ -6,8 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.app.ActivityManager
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
@@ -41,36 +46,110 @@ class RecordingService : LifecycleService() {
     private var currentFile: File? = null
     private var loopJob: Job? = null
     private var pauseJob: Job? = null
+    private var storageMonitorJob: Job? = null
     private var sessionStart = 0L
     private var segmentStart = 0L
     private var storageLimitExceeded = false
+    private var micSilenced = false
+    private var micAuthorizationRequired = false
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val audioRecordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+            handleMicrophoneSilenced(isCurrentMicClientSilenced())
+
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        lastMicSilenced = false
         createChannel()
+        try {
+            audioManager.registerAudioRecordingCallback(audioRecordingCallback, Handler(Looper.getMainLooper()))
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not register microphone health callback", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        ensureStorageMonitor()
+        if (!micFgsAuthorized) {
+            // A sticky/background restart has no while-in-use microphone authorization.
+            // Do not call startForegroundCompat(): that would attempt to create a microphone
+            // FGS from the background and can be rejected by Android. Exit cleanly and let
+            // the next alarm/boot notification request an explicit user tap.
+            micAuthorizationRequired = true
+            RecordingState.setRecording(false)
+            Log.w(TAG, "Microphone start deferred: no user-authorized foreground microphone service; waiting for a user tap")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP || !RecordingSchedule.isCaptureAllowed(this)) {
-            // Keep the microphone foreground service alive in standby. This allows the
-            // already-authorized service to resume at noon without creating a new
-            // microphone FGS from the background (blocked by Android while-in-use rules).
+            // Only an already-authorized, live foreground mic service may remain in standby.
             startForegroundCompat()
             stopCaptureKeepService()
             return START_STICKY
         }
-        if (recorder == null) startRecording()
+        micAuthorizationRequired = false
+        if (recorder == null) {
+            recoverAndEnqueueFinalizedParts()
+            startRecording()
+        }
         return START_STICKY
     }
 
+    /** Enforce the storage reserve and resume only after the backlog is safe. */
+    private fun ensureStorageMonitor() {
+        if (storageMonitorJob?.isActive == true) return
+        storageMonitorJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(STORAGE_CHECK_INTERVAL_MS)
+                RecordingStore.cleanup(this@RecordingService)
+                val storage = RecordingStore.storageSnapshot(this@RecordingService)
+                if (recorder != null && storage.shouldStopRecording) {
+                    storageLimitExceeded = true
+                    Log.e(TAG, "Storage reserve reached; finalizing current segment and pausing. Pending=${storage.pendingBytes} bytes")
+                    stopCaptureKeepService()
+                } else if (recorder == null && storageLimitExceeded && RecordingSchedule.isCaptureAllowed(this@RecordingService) &&
+                    !RecordingSchedule.isPaused(this@RecordingService) && storage.canResumeRecording
+                ) {
+                    Log.i(TAG, "Storage recovered; resuming recording")
+                    storageLimitExceeded = false
+                    startRecording()
+                } else {
+                    storageLimitExceeded = storageLimitExceeded || storage.shouldStopRecording
+                    updateNotification()
+                }
+            }
+        }
+    }
+
     private fun startRecording() {
+        if (RecordingSchedule.requiresUserActionToStartMicrophone(micFgsAuthorized)) {
+            micAuthorizationRequired = true
+            RecordingState.setRecording(false)
+            updateNotification()
+            Log.w(TAG, "Automatic recording resume refused: microphone foreground authorization is absent")
+            return
+        }
+        startForegroundCompat()
+        RecordingStore.cleanup(this)
+        val storage = RecordingStore.storageSnapshot(this)
+        val blockedByStorage = if (storageLimitExceeded) !storage.canResumeRecording else storage.shouldStopRecording
+        if (blockedByStorage) {
+            storageLimitExceeded = true
+            RecordingState.setRecording(false)
+            updateNotification()
+            Log.e(TAG, "Recording paused by storage guard; pending audio preserved (${storage.pendingBytes} bytes)")
+            return
+        }
+        storageLimitExceeded = false
         pauseJob?.cancel()
         pauseJob = null
-        startForegroundCompat()
         sessionStart = SystemClock.elapsedRealtime()
-        if (!beginSegment()) return // beginSegment already tore us down on failure
+        if (!beginSegment()) return
         RecordingState.setRecording(true)
         loopJob = lifecycleScope.launch {
             while (isActive) {
@@ -84,15 +163,28 @@ class RecordingService : LifecycleService() {
         }
     }
 
-    /** Start a new segment file. Returns false (and stops the service) if the mic fails. */
+    /** Start a segment only when both the free-space reserve and local backlog allow it. */
     private fun beginSegment(): Boolean {
+        val storage = RecordingStore.storageSnapshot(this)
+        if (storage.shouldStopRecording) {
+            storageLimitExceeded = true
+            RecordingState.setRecording(false)
+            updateNotification()
+            return false
+        }
         val file = RecordingStore.newSegmentFile(this)
         return try {
             recorder = Recorder(this).also { it.start(file) }
             currentFile = file
             segmentStart = SystemClock.elapsedRealtime()
             RecordingState.setCurrentFile(file.name)
-            true
+            if (isCurrentMicClientSilenced()) {
+                handleMicrophoneSilenced(true)
+                false
+            } else {
+                if (micSilenced) handleMicrophoneSilenced(false)
+                true
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Could not start recording", e)
             stopCaptureKeepService()
@@ -100,25 +192,88 @@ class RecordingService : LifecycleService() {
         }
     }
 
+    private fun isCurrentMicClientSilenced(): Boolean = try {
+        recorder?.isClientSilenced == true
+    } catch (e: Exception) {
+        Log.e(TAG, "Could not inspect active microphone configuration", e)
+        false
+    }
+
+    private fun handleMicrophoneSilenced(silenced: Boolean) {
+        if (micSilenced == silenced) {
+            if (silenced && recorder != null) pauseForMicrophoneSilence()
+            return
+        }
+        micSilenced = silenced
+        lastMicSilenced = silenced
+        if (silenced) {
+            micFgsAuthorized = false
+            micAuthorizationRequired = true
+            Log.e(TAG, "Android silenced microphone input; stopping capture instead of creating more silent segments")
+            pauseForMicrophoneSilence()
+        } else {
+            Log.i(TAG, "Android microphone input is no longer silenced; a user action can resume recording")
+            updateNotification()
+        }
+    }
+
+    private fun pauseForMicrophoneSilence() {
+        loopJob?.cancel()
+        loopJob = null
+        val done = recorder?.stop()
+        recorder = null
+        currentFile = null
+        if (done != null) {
+            RecordingStore.markPending(this, done.name)
+            UploadWorker.enqueue(this, done.name)
+        }
+        RecordingState.setRecording(false)
+        RecordingState.setElapsed(0L)
+        updateNotification()
+    }
+
     private fun rotateSegment() {
+        if (RecordingStore.storageSnapshot(this).shouldStopRecording) storageLimitExceeded = true
         finishSegment()
+        val storage = RecordingStore.storageSnapshot(this)
+        if (storage.shouldStopRecording || (storageLimitExceeded && !storage.canResumeRecording)) {
+            storageLimitExceeded = true
+            loopJob?.cancel()
+            loopJob = null
+            RecordingState.setRecording(false)
+            RecordingState.setElapsed(0L)
+            updateNotification()
+            Log.e(TAG, "Recording paused at segment boundary; pending audio preserved")
+            return
+        }
+        storageLimitExceeded = false
         beginSegment()
     }
 
-    /** Finalize the current segment and queue its upload if auto-upload is on. */
+    /** Finalize valid leftovers from earlier interrupted metadata writes and enqueue them. */
+    private fun recoverAndEnqueueFinalizedParts() {
+        for (name in RecordingStore.recoverFinalizedParts(this)) {
+            RecordingStore.markPending(this, name)
+            UploadWorker.enqueue(this, name)
+        }
+    }
+
+    /** Finalize the current segment; no local pending file is ever deleted here. */
     private fun finishSegment() {
         val done = recorder?.stop()
         recorder = null
         currentFile = null
         if (done != null) {
-            // A previous app version could upload a still-growing .m4a file. Clear its
-            // local confirmation and update the same Drive ID with this finalized segment.
             RecordingStore.markPending(this, done.name)
             UploadWorker.enqueue(this, done.name)
         }
-        val storage = RecordingStore.cleanup(this)
-        storageLimitExceeded = storage.limitExceeded
-        if (storageLimitExceeded) Log.e(TAG, "Local audio limit exceeded; preserving ${storage.pendingBytes} bytes not yet confirmed in Drive")
+        recoverAndEnqueueFinalizedParts()
+        val cleanup = RecordingStore.cleanup(this)
+        val storage = RecordingStore.storageSnapshot(this)
+        storageLimitExceeded = storageLimitExceeded || storage.shouldStopRecording
+        if (storageLimitExceeded) {
+            Log.e(TAG, "Storage guard active; preserving ${storage.pendingBytes} bytes not yet confirmed in Drive (removed ${cleanup.deletedBytes} uploaded bytes)")
+        }
     }
 
     private fun stopCaptureKeepService() {
@@ -141,12 +296,18 @@ class RecordingService : LifecycleService() {
         loopJob = null
         pauseJob?.cancel()
         pauseJob = null
+        storageMonitorJob?.cancel()
+        storageMonitorJob = null
+        try {
+            audioManager.unregisterAudioRecordingCallback(audioRecordingCallback)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not unregister microphone health callback", e)
+        }
         finishSegment()
         RecordingState.setRecording(false)
         RecordingSchedule.scheduleNext(this)
         super.onDestroy()
     }
-
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
         return null
@@ -168,17 +329,26 @@ class RecordingService : LifecycleService() {
 
     private fun buildNotification(): Notification {
         val elapsed = RecordingState.elapsedMs.value
+        val openTarget = if (micSilenced || micAuthorizationRequired) {
+            Intent(this, com.stargrad.voice.QuickRecordActivity::class.java)
+                .setAction(com.stargrad.voice.QuickRecordActivity.ACTION_QUICK_RECORD)
+        } else {
+            Intent(this, MainActivity::class.java)
+        }
         val openIntent = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, openTarget,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Clear Audio")
             .setContentText(when {
-                storageLimitExceeded && recorder != null -> "Recording active · local storage limit exceeded; upload pending"
-                RecordingSchedule.isPaused(this) -> "Paused temporarily · automatic resume in 3 minutes"
-                !RecordingSchedule.isWithinWindow() -> "Scheduled standby · recording window 12:00-03:00"
-                recorder != null -> "Recording · ${formatElapsed(elapsed)}"
+                micSilenced -> "Android blocked microphone input. Tap to restart recording."
+                micAuthorizationRequired -> "Tap to start scheduled microphone recording."
+                storageLimitExceeded && recorder == null -> "Recording paused: storage limit; waiting for Drive upload/free space"
+                storageLimitExceeded -> "Storage reserve low; finishing current audio segment"
+                RecordingSchedule.isPaused(this) -> "Paused temporarily; automatic resume in 3 minutes"
+                !RecordingSchedule.isWithinWindow() -> "Scheduled standby; recording window 12:00-03:00"
+                recorder != null -> "Recording; ${formatElapsed(elapsed)}"
                 else -> "Scheduled recorder ready"
             })
             .setSmallIcon(R.drawable.ic_record_tile)
@@ -202,8 +372,32 @@ class RecordingService : LifecycleService() {
         private const val CHANNEL_ID = "recording"
         private const val NOTIF_ID = 7
         private val SEGMENT_MS = TimeUnit.MINUTES.toMillis(5)
+        private val STORAGE_CHECK_INTERVAL_MS = TimeUnit.SECONDS.toMillis(30)
+
+        @Volatile private var lastMicSilenced = false
+        // True only after RecordingService.start() is invoked from a visible activity/user tap.
+        // A sticky/background restart must never inherit microphone authorization.
+        @Volatile private var micFgsAuthorized = false
+
+        fun hasAuthorizedForegroundMicService(context: Context): Boolean =
+            micFgsAuthorized && isRunningInForeground(context)
+
+        @Suppress("DEPRECATION")
+        fun isRunningInForeground(context: Context): Boolean {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            return manager.getRunningServices(Int.MAX_VALUE).any {
+                it.service.className == RecordingService::class.java.name && it.foreground
+            }
+        }
 
         fun start(context: Context) {
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .cancel(RecordingScheduleReceiver.NOTIFICATION_ID)
+            if (lastMicSilenced || !hasAuthorizedForegroundMicService(context)) {
+                // Recreate from this visible activity/user tap; a background-started FGS is not mic-authorized.
+                context.stopService(Intent(context, RecordingService::class.java))
+            }
+            micFgsAuthorized = true
             context.startForegroundService(Intent(context, RecordingService::class.java))
         }
 

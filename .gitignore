@@ -10,6 +10,11 @@ node_modules
 /app/bin
 bin/
 /captures
+/reports/device-setup/
+__pycache__/
+*.py[cod]
+hs_err_pid*.log
+replay_pid*.log
 .externalNativeBuild
 .cxx
 local.properties
