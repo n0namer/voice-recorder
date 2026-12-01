@@ -1,0 +1,59 @@
+# generated: 2026-12-01
+# last_updated: 2026-12-01
+# project: Stargrad Voice
+# project_key: STARGRAD-VOICE
+# tracking_system: CrewSync
+# story_location: "CrewSync task keys (canonical requirements: docs/PROJECT_PLAN.md)"
+#
+# SYNC STATE: PENDING_AUTHENTICATED_READBACK
+# Do not assume CrewSync records exist until the existing board is read and duplicates are reconciled.
+#
+# STATUS DEFINITIONS:
+#   backlog: planned; no implementation claim
+#   ready-for-dev: task exists in CrewSync and its implementation brief is ready
+#   in-progress: implementation has actually started and owner/attempt is known
+#   review: implementation evidence is ready for independent review
+#   done: DoD verified and accepted
+#
+# WORKFLOW NOTES:
+#   - docs/PROJECT_PLAN.md is the sole requirements/source-of-truth document.
+#   - CrewSync owns task records and execution coordination.
+#   - This file mirrors task status only; never use it to infer SERVER_DONE.
+#   - Before first CrewSync write: read current tasks, dedupe by stable key, then create missing tasks only.
+#   - Never mark done from a code change or author self-report alone.
+#   - Mass device rollout is blocked until single-device field pilot, Audio Quality Gate,
+#     ASR/diarization and speaker-identification pilot are accepted.
+
+generated: 2026-12-01
+last_updated: 2026-12-01
+project: Stargrad Voice
+project_key: STARGRAD-VOICE
+tracking_system: CrewSync
+story_location: "CrewSync task keys (canonical requirements: docs/PROJECT_PLAN.md)"
+
+development_status:
+  epic-1: backlog
+  1-1-pilot-data-governance: backlog
+  1-2-segment-time-contract: backlog
+  1-3-single-device-field-pilot: backlog
+
+  epic-2: backlog
+  2-1-drive-ingestion: backlog
+  2-2-audio-quality-gate: backlog
+  2-3-asr-diarization-pilot: backlog
+
+  epic-3: backlog
+  3-1-iiko-readonly-events: backlog
+  3-2-speaker-identification-pilot: backlog
+  3-3-controlled-multi-device-rollout: backlog
+  3-4-one-shift-correlation: backlog
+
+  epic-4: backlog
+  4-1-evidence-timeline-review: backlog
+  4-2-first-validated-metric: backlog
+
+action_items:
+  - action: Authenticate CrewSync, read existing Stargrad Voice tasks, deduplicate by stable key, create missing tasks, and verify server readback
+    status: open
+    epic: 0
+    owner: Project Owner
