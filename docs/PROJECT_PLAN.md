@@ -541,3 +541,12 @@ MVP считается достигнутым, когда одновременн
 - Metabase предназначен для агрегированной аналитики; поиск, транскрипт, таймлайн и прослушивание требуют отдельного evidence-review интерфейса.
 
 Этот раздел уточняет более ранние концептуальные схемы и приоритеты. Он не означает, что POS/iiko интеграция реализована или что DDL применён к базе данных.
+
+
+## 13. Speech Intelligence contract — draft (2026-12-01)
+
+- Draft event taxonomy v0.1: `docs/SPEECH_INTELLIGENCE_TAXONOMY.md`. It defines observable speech events only; it is not the approved Stargrad service standard and does not assign good/bad employee scores.
+- Implemented local validator: `processing/speech_event_contract.py`. It checks event type, source interval, recording/segment bounds, UUID, UTC timestamps, separate ASR/event confidence, review status, and rejects undeclared fields such as order/POS references.
+- Tests: `python -m unittest discover -s processing -p test_*.py -v` — 18 tests PASS (12 event-contract + 6 temporal-contract). `py_compile` PASS.
+- Not implemented: event extraction/classifier, DB migration, evidence-review UI, KPI scoring, or POS correlation. No database was changed.
+- Next: obtain/approve the real Stargrad service standard and sales rules; prepare a human-labelled sample; then calibrate event extraction per type and perform independent QA before enabling manager KPIs.

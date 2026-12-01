@@ -83,3 +83,8 @@ These are machine-generated hypotheses, not accepted restaurant dialogue or empl
 - Standalone PostgreSQL DDL: sql/001_speech_evidence.sql. It contains speech/time entities only; it has no iiko/POS/order dependency. DDL has been authored but not applied to any database.
 - Run parser tests: C:\StargradVoiceData\.venv\Scripts\python.exe -m unittest discover -s processing -p "test_*.py" -v
 - Contract details: ../docs/TEMPORAL_SPEECH_DATA_CONTRACT.md
+
+
+## Speech Intelligence event candidate contract (draft v0.1)
+
+`speech_event_contract.py` validates immutable, evidence-linked speech event candidates using the draft taxonomy in `../docs/SPEECH_INTELLIGENCE_TAXONOMY.md`. It validates source offsets, recording/segment bounds, event type, separate ASR/classifier confidence, UTC timestamps, reviewer state, and rejects undeclared fields such as order/POS references. `test_speech_event_contract.py` covers the contract. This is a data-contract validator only: it does not run an event classifier, write to a database, or establish that a candidate is a business fact. No database migration is applied.
