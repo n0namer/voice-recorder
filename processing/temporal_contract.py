@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 _CANONICAL = re.compile(
-    r"^rec_mid(?P<device>[A-Za-z0-9]{4})_dt(?P<date>\d{8})_"
+    r"^rec_mid(?P<device>(?:[A-Za-z0-9]{4}|[A-Za-z0-9]{6}))_dt(?P<date>\d{8})_"
     r"tm(?P<time>\d{6})(?P<offset>[+-]\d{4})_ms(?P<millis>\d{3})_"
     r"utc(?P<epoch>\d{10})_seq(?P<sequence>\d{8})\.m4a$", re.IGNORECASE)
 _LEGACY = re.compile(

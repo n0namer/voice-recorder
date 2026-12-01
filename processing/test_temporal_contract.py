@@ -9,6 +9,12 @@ class CaptureTimeTests(unittest.TestCase):
         self.assertEqual(result["capture_start_epoch_ms"], 1796128500254)
         self.assertEqual(result["segment_sequence"], 42)
 
+    def test_android_filename_accepts_six_character_device_postfix(self):
+        result = capture_time_from_filename("rec_midA1B2C3_dt20261201_tm002302+0300_ms763_utc1796073782_seq00000053.m4a")
+        self.assertEqual(result["capture_device_short_id"], "A1B2C3")
+        self.assertEqual(result["recording_started_at_utc"], "2026-11-30T21:23:02.763Z")
+        self.assertEqual(result["capture_start_epoch_ms"], 1796073782763)
+
     def test_legacy_filename_does_not_invent_utc(self):
         result = capture_time_from_filename("rec_20261130_183500_254_6aff054d-bb9a-4486-92de-1a0173119be7.m4a")
         self.assertIsNone(result["recording_started_at_utc"])
