@@ -582,7 +582,9 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 
 - Drive uploads now require byte-size and MD5 checksum readback from Google Drive for both create and update/retry paths before the local recording is marked uploaded.
 - Added streaming checksum implementation, three Kotlin unit tests, and source regression coverage.
-- Evidence: `reports/device-setup/20261201-drive-upload-integrity.md`; Python 22/22, Kotlin JUnitCore 33/33, debug APK build PASS.
+- Evidence: VP49 local receipt `reports/device-setup/20261201-drive-upload-integrity.md` (intentionally not committed; contains device/session state); Python 22/22, direct Kotlin JUnitCore 33/33, debug APK build PASS. Standard Gradle test task currently has a workstation worker-startup blocker; see the integration receipt.
 - Device acceptance remains pending: S55 had an active, non-silenced microphone client and a live `.part` segment during validation, so the new APK was not installed. Existing 176 local uploaded markers are not treated as server-side checksum verification.
+
+[executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
 
 [executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
