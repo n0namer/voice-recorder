@@ -20,3 +20,9 @@
 
 ## APK
 The debug APK was built locally at `app/build/outputs/apk/debug/app-debug.apk`; SHA-256: 43E1F1D6B77873999859BADDC294F114D9AB8EEECD13638E02733C7BCB043A3D. The APK has not been installed on the test phone.
+
+## GitHub
+- Commit: `3d15f020e276ed123bcd834affd6312c75cf7c98`
+- Branch: `fix/upload-active-segment-guard`
+- Remote: `fork` (`n0namer/voice-recorder`)
+- `git ls-remote` readback matched local HEAD.

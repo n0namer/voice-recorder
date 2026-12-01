@@ -565,3 +565,5 @@ Required verification before device rollout: Android unit tests, Python source r
 Still open (not claimed complete): audio RMS/near-silence health detection with known acoustic input; per-upload Drive size/hash readback; crash/process-death/reboot recovery E2E; explicit storage-full and permission-revocation status UX; independent security review. User recordings and `.part` files remain protected; no new deletion behavior is introduced.
 
 - Permission recovery UX: when capture is inactive, the home screen exposes a direct Android app-settings link so a user can restore microphone/notification permissions without hunting through system menus.
+
+- Android capture safety hardening commit `3d15f020e276ed123bcd834affd6312c75cf7c98` was pushed to `n0namer/voice-recorder:fix/upload-active-segment-guard`; remote `ls-remote` readback matched. Debug APK SHA-256: `43E1F1D6B77873999859BADDC294F114D9AB8EEECD13638E02733C7BCB043A3D`. Device install/E2E remains pending safe idle capture.

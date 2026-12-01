@@ -47,4 +47,4 @@
 
 - [x] Record implemented protections and test evidence.
 - [x] Keep acoustic signal health, Drive checksum verification, process death/reboot E2E, storage-full and Drive-auth-expiry UX open until evidence exists; basic permission recovery link is implemented.
-- [ ] Review diff, commit, push feature branch to `fork`, and verify remote SHA.
+- [x] Review diff, commit, push feature branch to `fork`, and verify remote SHA (local and remote both `3d15f020e276ed123bcd834affd6312c75cf7c98`).
