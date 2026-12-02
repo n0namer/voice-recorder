@@ -44,7 +44,7 @@
 - [x] Add tests proving no ASR call for silence/noise and correct offsets across separated crops.
 
 ### Task 3 — Finalization and WDA runtime alignment
-- [ ] Reconcile the legacy WDA asr_finalize.py and silence_scan_non_asr_text.py with the canonical contract; remove any implicit +03:00-to-UTC assumption.
+- [x] Retire legacy WDA ASR entrypoints from the active runtime path. After checking all scheduled task actions and runtime script references, archive asr_batch.py, asr_finalize.py, and silence_scan_non_asr_text.py unchanged under C:\StargradVoiceData\legacy-retired-20261202; the old +03:00 finalizer is no longer an active path.
 - [x] Copy the existing Silero ONNX asset to the runtime model path; record its SHA-256 and provenance.
 - [x] Run a bounded WDA smoke test on known silent and speech-bearing recordings; verify original SHA-256 values remain unchanged.
 
@@ -86,7 +86,7 @@
 - VP49 (DESKTOP-49VP0KH): C:\Stargrad-Voice-Data\Incoming has 184 M4A; the existing StargradVoice-DriveSync scheduled task runs Sync-StargradVoice.ps1. Do not create a second DriveSync controller.
 - VP49 sync logs show successful 184/184 skip/no-op cycles through 2026-12-02 13:37 +03:00. At inspection the task was reported Running, but its process later disappeared while the zero-byte sync.lock (created 13:44) remained and was not locked. Treat DriveSync health as UNVERIFIED / probable stale lock; do not claim it is healthy.
 - WDA has 131 files versus VP49's 184. Reconcile exact filename/SHA differences before full-batch ASR; do not overwrite originals.
-- WDA asr_batch.py is a legacy WSL batch using faster-whisper internal VAD; asr_finalize.py assumes +03:00; silence_scan_non_asr_text.py is post-ASR silencedetect diagnostics. They are not the new pre-ASR gate. Task 3 remains open to align or explicitly retire these legacy entry points.
+- WDA asr_batch.py is a legacy WSL batch using faster-whisper internal VAD; asr_finalize.py assumes +03:00; silence_scan_non_asr_text.py is post-ASR silencedetect diagnostics. They are not the new pre-ASR gate. Task 3 was open at this historical checkpoint; it was closed by the 20:05 runtime-retirement update below.
 - CrewSync: no connector/action, endpoint, or prior task IDs were available in this session. Keep CrewSync sync blocked; do not create duplicate/guessed CrewSync tasks.
 - Full 131/184-file ASR batch has NOT been run. Only bounded smoke tests were run.
 
@@ -232,3 +232,15 @@
 - Both recurring WDA tasks are enabled: `StargradVoice-DriveSync` and `StargradVoice-ASR`, each scheduled every 5 minutes. Both have LastTaskResult 0; a manual scheduled ASR trigger completed with LastTaskResult 0 and released its lock. Incremental ASR waits for DriveSync lock release and uses a separate ASR lock to prevent overlapping runs.
 - Fresh Android Gradle unit tests on VP49 now PASS 42/42. Root cause of prior ClassNotFound failures was Gradle running from the non-ASCII Cyrillic user/project path. Using temporary ASCII drive aliases for both project root (H:) and Gradle user home (G:) made the fresh `testDebugUnitTest --rerun-tasks --no-daemon --max-workers=1` run succeed. No global path or user profile was changed.
 - Final source checks: WDA processing 39/39 PASS; WDA source regression 22/22 PASS; VP49 Android unit tests 42/42 PASS; `git diff --check` clean before docs update.
+
+
+## GPU benchmark and runtime reconciliation - 2026-12-02 20:05 +03
+
+- Completed a 40-file batch comparison on sequences 299-338. Full metrics and limitations: docs/reports/2026-12-02-asr-gpu-benchmark.md and C:\StargradVoiceData\reports\asr_gpu_benchmark_2026-12-02.md.
+- WDA active stack is faster-whisper 1.2.1 + CTranslate2 4.9.1 + large-v3-turbo on CUDA int8_float16; Silero ONNX v6 is CPU VAD. WhisperX and PyTorch are absent. A live CUDA recognition run showed RTX 3060 at 100% utilization, 1.3-2.6 GB VRAM and up to 76 W.
+- Canonical runner imports processing/run_asr.py and constructs one WhisperModel before the file loop; model load is not repeated for each recording.
+- Batch size 8 was retained as the only plausible batch candidate, not deployed: no-timestamp mode was faster but failed timestamp/segment invariants; timestamped batch still had 73 zero-duration word timestamps and 2 bad segment bounds. Forced Russian was rejected: auto language agreed with baseline on 40/40 files, while forced Russian overwrote 6 non-Russian auto labels. Precision comparison was not same-sample and is inconclusive.
+- Decision: preserve the canonical timestamped independent VAD -> faster-whisper CUDA path and auto language. No WhisperX installation or production batch switch without a valid alignment/timeline proof and human-labelled quality set.
+- Verified active scheduled path: StargradVoice-ASR -> Run-ASR-Incremental.ps1 -> run_all_ingested_vad_asr.py -> processing/run_asr.py -> processing/vad_gate.py. No active scheduled task action or directly invoked runtime script references the three legacy WDA entrypoints; they were moved unchanged to C:\StargradVoiceData\legacy-retired-20261202 with a retirement README.
+- Fresh WDA tests in this session: processing 39/39 PASS; source regression 22/22 PASS; git diff --check PASS. Pytest is not installed in the runtime environment; unittest discovery is the repository's working test runner.
+- Final archive readback after the 20:03 scheduled incremental pass: 346/346 incoming M4A, manifest rows, and JSON outputs; zero integrity failures. Statuses: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 177 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH. Review queue: 177; no human verification is claimed.

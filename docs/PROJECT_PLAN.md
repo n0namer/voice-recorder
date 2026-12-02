@@ -630,3 +630,13 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 
 
 - **2026-12-02 19:31 +03 — final incremental reconciliation:** DriveSync fetched one more recording after the 339-file snapshot. Final state: 340/340 M4A, 340 manifest rows, 340 JSON outputs; final integrity audit has zero missing outputs, source/manifest SHA mismatches, manifest omissions, size mismatches, segment-bound errors, invalid JSON, missing local files, duplicate Drive IDs or partials. Status: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 171 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH; 171 require human review. WDA processing 39/39 + source tests 22/22 PASS; VP49 Android Gradle unit tests freshly rerun 42/42 PASS using temporary ASCII drive aliases to avoid Cyrillic path classpath errors. WDA recurring DriveSync and lock-protected incremental ASR tasks are enabled every 5 minutes and return LastTaskResult 0. Reports and detailed receipts are in the dated VAD/ASR plan.
+
+
+## 15.1. Independent VAD / ASR - final runtime and benchmark update (2026-12-02 20:05 +03)
+
+- The active WDA pipeline is independent Silero ONNX VAD -> faster-whisper 1.2.1 / CTranslate2 4.9.1 on RTX 3060 CUDA int8_float16 -> source-relative offset restoration and UTC mapping. One WhisperModel is loaded per runner invocation, not once per file. Live CUDA telemetry confirmed GPU use (100% utilization, 1.3-2.6 GB VRAM, up to 76 W).
+- WhisperX/PyTorch are not installed in the active environment. They were not added: the benchmark did not show a justified need for a second ASR stack; diarization/forced alignment can be evaluated separately later.
+- 40-file benchmark and configuration decision: docs/reports/2026-12-02-asr-gpu-benchmark.md. Keep timestamped mode and auto language; reject forced-Russian and current batch outputs because of language regressions and invalid timestamp/boundary evidence.
+- Retired legacy WDA utilities (asr_batch.py, asr_finalize.py, silence_scan_non_asr_text.py) were archived unchanged under C:\StargradVoiceData\legacy-retired-20261202 after verifying they are not called by active scheduled tasks. This removes the old hard-coded +03:00 finalizer from the active path.
+- Fresh verification: processing unittest 39/39 PASS; source regression unittest 22/22 PASS; git diff --check PASS. WDA final readback after the 20:03 scheduled incremental pass: 346/346 outputs and zero integrity failures; 177 items remain in machine-review queue and no human verification is claimed.
+- Remaining acceptance boundary: transcripts remain machine hypotheses; 177 files in the latest completed review queue and no human verification is claimed.
