@@ -144,16 +144,24 @@ class RunAsrVadTests(unittest.TestCase):
         self.assertTrue(output["needs_review"])
 
 
-    def test_zero_duration_word_timestamp_is_preserved_for_review_not_fatal(self):
+    def test_zero_duration_word_uses_faster_whisper_alignment_fallback(self):
         model = FakeAsrModel(word_start=0.2, word_end=0.2)
         intervals = [{
             "kind": "SPEECH", "start_ms": 5_000, "end_ms": 6_000,
             "mean_speech_probability": 0.9, "peak_rms_dbfs": -35.0,
         }]
-        result, output = self.run_in_temp_root(model, intervals)
-        self.assertEqual(result["status"], "REVIEW_REQUIRED")
-        self.assertIn("INVALID_WORD_TIMESTAMPS", output["review_reasons"])
-        self.assertEqual(output["unmapped_words"][0]["word"], " привет")
+        aligned = [{
+            "word": " привет",
+            "source_start_ms": 5_200,
+            "source_end_ms": 5_350,
+            "probability": 0.95,
+        }]
+        with patch.object(run_asr, "forced_align_segment_words", return_value=aligned):
+            result, output = self.run_in_temp_root(model, intervals)
+        self.assertEqual(result["status"], "ASR_COMPLETED")
+        self.assertEqual(output["unmapped_words"], [])
+        self.assertEqual(output["segments"][0]["word_alignment_method"], "FORCED_ALIGNMENT")
+        self.assertEqual(output["segments"][0]["words"][0]["source_start_ms"], 5_200)
 
 
     def test_segment_quality_gate_detects_zero_duration_and_repetition(self):

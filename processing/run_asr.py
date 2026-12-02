@@ -171,6 +171,58 @@ def retry_vad_window(model, audio, window, language):
         "attempts": len(strategies), "quality": "UNRESOLVED", "issue": last_issue,
     }
 
+
+def forced_align_segment_words(model, audio, text, segment_start_ms, segment_end_ms,
+                                source_duration_ms, language):
+    """Align the recognized text against the original audio using faster-whisper's own aligner."""
+    from faster_whisper.tokenizer import Tokenizer
+    from faster_whisper.transcribe import merge_punctuations
+
+    if not text or segment_end_ms <= segment_start_ms:
+        return None
+    pad_ms = 200
+    crop_start_ms = max(0, int(segment_start_ms) - pad_ms)
+    crop_end_ms = min(int(source_duration_ms), int(segment_end_ms) + pad_ms)
+    crop = audio[int(crop_start_ms * 16):int(crop_end_ms * 16)]
+    if crop.size == 0:
+        return None
+
+    tokenizer = Tokenizer(
+        model.hf_tokenizer,
+        model.model.is_multilingual,
+        task="transcribe",
+        language=language,
+    )
+    tokens = [token for token in tokenizer.encode(text) if token < tokenizer.eot]
+    if not tokens:
+        return None
+    features = model.feature_extractor(crop)
+    encoder_output = model.encode(features)
+    aligned = model.find_alignment(
+        tokenizer, [tokens], encoder_output, features.shape[-1] - 1,
+        median_filter_width=1,
+    )[0]
+    merge_punctuations(
+        aligned,
+        "\"'“¿([{-",
+        "\"'.。,，!！?？:：”)]}、",
+    )
+
+    result = []
+    for item in aligned:
+        token = item.get("word", "")
+        if not any(char.isalnum() for char in token):
+            continue
+        start_ms = crop_start_ms + int(round(float(item["start"]) * 1000))
+        end_ms = crop_start_ms + int(round(float(item["end"]) * 1000))
+        result.append({
+            "word": token,
+            "source_start_ms": start_ms,
+            "source_end_ms": end_ms,
+            "probability": float(item.get("probability", 0.0)),
+        })
+    return result or None
+
 def capture_date_from_filename(file_name: str) -> str:
     """Return the source capture date encoded in a supported filename; never use download/FS time."""
     capture = capture_time_from_filename(file_name)
@@ -495,6 +547,10 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
                 "text": text, "reason": "INVALID_SEGMENT_INTERVAL",
             })
             continue
+        if -30 <= segment_start_ms < 0:
+            segment_start_ms = 0
+        if source_duration_ms < segment_end_ms <= source_duration_ms + 30:
+            segment_end_ms = source_duration_ms
         if segment_start_ms < 0 or segment_end_ms <= segment_start_ms or segment_end_ms > source_duration_ms:
             unmapped_segments.append({
                 "raw_start_s": segment.start, "raw_end_s": segment.end,
@@ -553,7 +609,67 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
         word_alignment_method = "ASR_NATIVE"
         words = native_words
         if native_unmapped or not segment.words:
-            unmapped_words.extend(native_unmapped)
+            try:
+                aligned_words = forced_align_segment_words(
+                    model, audio, text, segment_start_ms, segment_end_ms,
+                    source_duration_ms, inference_language,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "FORCED_ALIGNMENT_FAILED file=%s window=%s segment=%.3f-%.3f error=%s",
+                    row["file"], window_index, segment_start_ms / 1000.0,
+                    segment_end_ms / 1000.0, exc,
+                )
+                aligned_words = None
+
+            if aligned_words:
+                words = []
+                word_alignment_method = "FORCED_ALIGNMENT"
+                for aligned_word in aligned_words:
+                    word_start_ms = aligned_word["source_start_ms"]
+                    word_end_ms = aligned_word["source_end_ms"]
+                    if (word_end_ms <= word_start_ms or word_start_ms < 0
+                            or word_end_ms > source_duration_ms):
+                        unmapped_words.append({
+                            "word": aligned_word["word"],
+                            "raw_start_s": word_start_ms / 1000.0,
+                            "raw_end_s": word_end_ms / 1000.0,
+                            "vad_window_index": window_index,
+                            "reason": "ZERO_DURATION_AFTER_FORCED_ALIGNMENT",
+                        })
+                        continue
+                    words.append({
+                        "start": round(word_start_ms / 1000.0, 3),
+                        "end": round(word_end_ms / 1000.0, 3),
+                        "source_offset_ms": word_start_ms,
+                        "source_start_ms": word_start_ms,
+                        "source_end_ms": word_end_ms,
+                        "event_time_utc": event_time_from_source_offset(
+                            capture_time.get("recording_started_at_utc"), word_start_ms
+                        ),
+                        "event_end_utc": event_time_from_source_offset(
+                            capture_time.get("recording_started_at_utc"), word_end_ms
+                        ),
+                        "word": aligned_word["word"],
+                        "token_raw": aligned_word["word"],
+                        "probability": round(float(aligned_word["probability"]), 4),
+                        "alignment_method": "FORCED_ALIGNMENT",
+                    })
+                if words:
+                    segment_start_ms = min(
+                        segment_start_ms, min(word["source_start_ms"] for word in words)
+                    )
+                    segment_end_ms = max(
+                        segment_end_ms, max(word["source_end_ms"] for word in words)
+                    )
+            else:
+                unmapped_words.extend(native_unmapped or [{
+                    "word": text,
+                    "raw_start_s": segment.start,
+                    "raw_end_s": segment.end,
+                    "vad_window_index": window_index,
+                    "reason": "MISSING_WORD_TIMESTAMPS",
+                }])
 
         item = {
             "start": round(segment_start_ms / 1000.0, 3),
@@ -602,10 +718,28 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
         or item["compression_ratio"] > 2.4
         or item["no_speech_prob"] > 0.5
     ]
+    for retry_index, diagnostic in retry_quality.items():
+        if diagnostic.get("quality") == "UNRESOLVED":
+            retry_segments = [
+                segment for segment in packed
+                if segment.get("vad_window_index") == retry_index
+            ]
+            has_unmapped = any(
+                item.get("vad_window_index") == retry_index for item in unmapped_words
+            ) or any(
+                item.get("vad_window_index") == retry_index for item in unmapped_segments
+            )
+            if retry_segments and not has_unmapped and all(
+                segment.get("words") for segment in retry_segments
+            ):
+                diagnostic["quality"] = "PASS_FORCED_ALIGNMENT"
+                diagnostic["issue"] = None
+
     has_uncertain = any(window["contains_uncertain"] for window in asr_windows)
     has_invalid_word_timestamps = bool(unmapped_words or unmapped_segments)
     has_retry_quality_failures = any(
-        item.get("quality") != "PASS" for item in retry_quality.values()
+        item.get("quality") not in {"PASS", "PASS_FORCED_ALIGNMENT"}
+        for item in retry_quality.values()
     )
     has_capture_time_conflict = bool(capture_time.get("capture_time_conflict"))
     has_low_language_confidence = language_mode == "auto" and language_probability < 0.75
