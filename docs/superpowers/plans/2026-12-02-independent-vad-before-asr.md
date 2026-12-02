@@ -206,3 +206,17 @@
 - Added two regression tests for noisy first crop and all-uncertain fallback. Processing suite: 39/39 PASS; py_compile PASS.
 - The 295-file incremental ASR run completed with 266 SHA/status-matched skips, 24 newly processed REVIEW_REQUIRED and 5 VAD_NO_SPEECH; 0 runtime errors. The next full-archive run will use the corrected language aggregation.
 - At 19:13, DriveSync remains RUNNING with 319 Incoming / 275 manifest / 0 partial files; 335 was the last explicit folder snapshot and new recordings continue arriving. Full ingestion and final ASR audit remain pending.
+
+
+## Full Drive archive accepted for machine-processing — 2026-12-02 19:25 +03
+
+- Refreshed WDA Desktop Commander device registration is active: WDA-8CC9492GHJ, device ID `c573aa1c-8121-4c19-af56-d462ca151701`.
+- WDA OAuth readback confirms `stargradcamera@gmail.com`, refresh token present, auto-refresh enabled.
+- Full Drive snapshot reconciled: 339 M4A in Incoming and 339 manifest rows. All 339 were downloaded/adopted; no partial files. DriveSync scheduled task is enabled on WDA every 5 minutes; last result 0. VP49 DriveSync remains disabled.
+- Full VAD → ASR completed across 339 files using faster-whisper large-v3-turbo, CUDA int8_float16 and independent Silero VAD v6 ONNX. 335 prior outputs were skipped only after matching source SHA/status; 3 new files were processed in the incremental pass. ASR task `StargradVoice-ASR` uses `Run-ASR-Incremental.ps1`, lock-protected and waits for DriveSync to release its lock; task is enabled every 5 minutes, last result 0.
+- Final integrity audit: 339/339 outputs; 0 missing outputs; 0 source SHA mismatches; 0 manifest SHA mismatches; 0 missing manifest rows; 0 size mismatches; 0 segment-bound errors; 0 invalid JSON; 0 missing local files; 0 duplicate Drive IDs; 0 partial files.
+- Status counts: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 170 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH. Review queue: 170. All transcripts are machine hypotheses; none are human-verified.
+- Reports: `C:\\StargradVoiceData\\reports\\transcript_all_review.md`, `C:\\StargradVoiceData\\reports\\transcript_review_queue.csv`, `C:\\StargradVoiceData\\reports\\transcript_all_summary.json`, `C:\\StargradVoiceData\\reports\\asr_integrity_audit_final.json`.
+- WDA processing tests: 39/39 PASS. WDA source regression tests: 22/22 PASS. `git diff --check` clean; language-aggregation correction is committed as `eb3a443` on `feat/vad-before-asr-20261202`.
+- Android Gradle verification on VP49 remains blocked: Kotlin compile tasks complete, but fresh `testDebugUnitTest` fails during test discovery with `ClassNotFoundException` for the compiled test classes. The older UP-TO-DATE result is not counted as a fresh pass. Investigating the Gradle test classpath is separate from the completed WDA audio-processing run.
+- No CrewSync claim: no CrewSync endpoint or authoritative readback was available in this session.
