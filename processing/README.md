@@ -25,8 +25,12 @@ All runtime data lives outside Git at C:\StargradVoiceData.
 - Model: large-v3-turbo
 - Device: NVIDIA RTX 3060 6 GB
 - Compute type: int8_float16
-- Language: automatic detection; no forced Russian assumption
-- Word timestamps enabled; segment timestamps are relative to the original recording
+- Language: forced Russian (`ru`) for the current restaurant workload
+- BatchedInferencePipeline batch size: 16 (validated against batch 8 on the same 10-file sample)
+- Independent Silero VAD v6 ONNX on CPU gates ASR windows; uncertain windows are retained for review
+- Word timestamps enabled; segment and word offsets map back to the original recording
+- Each VAD interval (`SPEECH`, `UNCERTAIN`, `NOISE`, `DIGITAL_SILENCE`) stores source-relative `start_ms`/`end_ms` plus `start_time_utc`/`end_time_utc` and `start_local`/`end_local` when capture-time and timezone metadata are trustworthy
+- Legacy recordings without a trustworthy UTC start keep absolute timestamp fields null; no filesystem or host timezone is inferred
 
 Install the WDA runtime into C:\StargradVoiceData\.venv using Python 3.12. CUDA DLLs from the nvidia Python packages must be added to PATH and kept loaded for the process.
 

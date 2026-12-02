@@ -24,7 +24,9 @@ Android также записывает те же сведения в Google Dri
 - tm + ms + timezone offset — точное локальное время старта с явным смещением; из него строится UTC instant.
 - utc — независимая проверка epoch seconds с точностью до секунды. Расхождение с tm/ms на секунду и более — ошибка контракта, а не повод молча выбрать одно значение.
 - upload_received_at_utc — отдельное время получения сервером/ingestion.
-- Старые имена вида rec_YYYYMMDD_HHMMSS_mmm_... не содержат timezone/UTC. Для них сохраняется исходное локальное значение, но UTC остаётся NULL/UNKNOWN. Не применять timezone компьютера обработки задним числом.
+- Если имя файла не содержит timezone/UTC, проверять встроенный MP4 format.tags.creation_time. На проверенных Android M4A это время завершения контейнера; recording_started_at_utc = creation_time - source_duration_ms. Помечать capture_time_quality=DERIVED_FROM_CONTAINER_END_TIME и capture_time_uncertainty_ms=1000.
+- При явном filename UTC он остаётся каноническим; creation_time - duration используется только как cross-check. Расхождение более 1500 ms помечается capture_time_conflict и требует review; явный timestamp не перезаписывается.
+- Если нет ни timezone/UTC в имени, ни MP4 creation_time, исходное локальное значение сохраняется, а UTC остаётся NULL/UNKNOWN. Не применять timezone компьютера обработки задним числом.
 - Приоритет — явные Android capture fields. Файловые timestamps ОС и время Drive не являются временем начала записи.
 
 ## 3. Ось времени
@@ -43,6 +45,8 @@ Android также записывает те же сведения в Google Dri
 UTC вычисляется только при известном и проверенном capture instant. Если UTC неизвестен, относительные offsets остаются полностью пригодными, а абсолютное время не подделывается.
 
 Все смещения относятся к исходному M4A. Если ASR работает с обрезанным или нормализованным производным WAV, offset crop должен быть прибавлен обратно до записи в canonical evidence. Нормализация громкости не меняет временную ось.
+
+Для каждого VAD interval (`SPEECH`, `UNCERTAIN`, `NOISE`, `DIGITAL_SILENCE`) JSON также хранит `start_time_utc` и `end_time_utc`, вычисленные из capture start + `start_ms`/`end_ms`. `start_local` и `end_local` содержат ISO-8601 с явным смещением из Android filename. Если UTC start или явное timezone offset отсутствуют, соответствующие абсолютные поля остаются NULL. Относительные миллисекунды всегда сохраняются. Поля VAD добавлены аддитивно; JSON `schema_version` повышен до 1.3, имя контракта `stargrad-speech-time-v1` сохранено.
 
 ## 4. Слои и сущности Speech MVP
 
@@ -78,7 +82,7 @@ SQL DDL находится в processing/sql/001_speech_evidence.sql. Она с�
 - SHA-256 оригинала проверяется до ASR; оригинал никогда не модифицируется.
 - Android filename fields tm/ms/offset сверяются с utc epoch seconds; Drive appProperties дублируют capture fields и могут быть сверены при ingestion; upload time хранится отдельно.
 - Canonical filename: timezone-aware UTC conversion и cross-check epoch seconds.
-- Legacy filename: UTC не вычисляется без timezone.
+- Filename без timezone: UTC выводится из M4A creation_time минус source_duration_ms, если metadata доступна; иначе UTC остаётся UNKNOWN.
 - Segment/word offsets валидируются относительно длительности исходника.
 - Повторный ASR не перезаписывает предыдущую попытку.
 - Неоднозначные или низкокачественные гипотезы не становятся принятыми только из-за наличия текста.
@@ -86,4 +90,9 @@ SQL DDL находится в processing/sql/001_speech_evidence.sql. Она с�
 
 ## 8. Текущие границы
 
-В Android-коде capture timestamp формируется в момент создания сегмента и записывается в имя и Drive appProperties. Новый ASR JSON добавляет распознанные Android capture fields, asr_run_id/номер запуска и millisecond offsets для слов/фраз. При повторном запуске прежний latest JSON/TXT архивируется в transcripts/versions до замены. Ранее созданные JSON не переписываются автоматически: их UTC остаётся неизвестным, пока исходные timezone metadata не подтверждены.
+В Android-коде capture timestamp формируется в момент создания сегмента и записывается в имя и Drive appProperties. Новый ASR JSON schema 1.3 добавляет распознанные Android capture fields, asr_run_id/номер запуска, millisecond offsets для слов/фраз и абсолютные UTC/local границы каждого VAD-интервала. При повторном запуске прежний latest JSON/TXT архивируется в transcripts/versions до замены. Ранее созданные JSON не переписываются автоматически. Для новых ASR runs UTC берётся из явных Android capture fields либо, при их отсутствии, выводится из проверенного M4A creation_time минус длительность; качество и неопределённость сохраняются в JSON.
+
+
+### Проверка M4A time anchor (2026-12-02)
+
+На пяти реальных WDA M4A сравнили явное имя/UTC начала с MP4 creation_time минус длительность. Расхождение составило от -350 до +520 ms; creation_time имеет секундную точность. Поэтому он используется как fallback с uncertainty=1000 ms, а явный filename UTC остаётся приоритетным.
