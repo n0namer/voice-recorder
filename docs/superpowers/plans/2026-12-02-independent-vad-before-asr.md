@@ -188,3 +188,12 @@
 - Re-authentication was started on WDA for the existing Stargrad Camera account. Chrome is open on WDA at Google's unverified-app warning for the Google Antigravity OAuth client; the browser shows the account stargradcamera@gmail.com and requires the user to click `Войти в аккаунт` and review/approve the requested Drive access. No approval was clicked by the agent.
 - The ASR-after-sync and transcript-report watchers remain waiting for 330 verified local files and 330 completed ASR outputs.
 - Next action is user approval in the visible WDA Chrome window; after callback, verify `gdrive auth status`, restart/resume DriveSync, reconcile all 330 IDs/files/hashes, then let the watchers run final ASR and report generation.
+
+
+## Recovery continuation — 2026-12-02 19:05 +03
+
+- OAuth is restored and verified: `gdrive auth status --json` reports authenticated=true, account `stargradcamera@gmail.com`, unexpired access token and refresh token. Token persistence moved to stable `C:\StargradVoiceData\auth\.gemini\antigravity\plugin_data\gdrive\token.json`; `gdrive.cmd` sets the CLI's USERPROFILE/HOME to this stable root while keeping the official Antigravity CLI binary path.
+- Re-enabled the WDA recurring DriveSync task and started it. It is RUNNING; fresh Drive listing now reports 335 M4A (five more than the earlier 330 snapshot). At 19:05: 272 local M4A, 228 manifest rows, zero partial files. It has resumed successfully from seq264; seq264–269 downloaded, with bounded 403 rate-limit retries.
+- The 266-file ASR pass completed: 214 SHA/status-matched existing outputs skipped; 36 newly processed REVIEW_REQUIRED and 16 VAD_NO_SPEECH. Full 266-output report generated at `reports\transcript_all_review.md`; review CSV at `reports\transcript_review_queue.csv`; summary at `reports\transcript_all_summary.json`.
+- Independent 266-file integrity audit: 266/266 outputs present; 0 source SHA mismatches; 0 manifest SHA mismatches; 0 segment-bound violations; 0 invalid JSON. Status counts: TRANSCRIBED 19, TRANSCRIBED_REVIEW 72, REVIEW_REQUIRED 103, NO_SIGNAL 40, VAD_NO_SPEECH 32. Review queue has 103 files; none are human-verified.
+- Final ASR/report watchers remain active. The ASR watcher threshold is 330, so it will wait until the current 335-item Drive snapshot is fully local and the downloader has exited; the canonical runner inventories all incoming files at that point. Full 335+ acceptance remains pending.

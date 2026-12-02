@@ -618,3 +618,6 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 
 
 - 2026-12-02 18:55 +03 blocker update: WDA gdrive auth token is absent; sync stopped at 266 Incoming / 222 manifest / 0 partials. WDA Chrome is waiting on the Google Antigravity OAuth warning for stargradcamera@gmail.com; user approval is required. No consent was clicked by the agent. Recurring DriveSync is enabled and will resume after OAuth restoration; final ASR/report watchers remain waiting. See dated VAD plan for evidence.
+
+
+- 2026-12-02 19:05 +03: OAuth restored and WDA DriveSync re-enabled/running against a refreshed 335-file Drive listing. 266-file ASR pass and integrity audit complete (266/266 outputs, zero hash/bounds/JSON failures; 103 machine-review items). Full current archive is still downloading; final ASR/report watchers will run after the sync snapshot is local. See dated VAD plan for exact counts and paths.
