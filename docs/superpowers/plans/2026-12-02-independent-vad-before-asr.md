@@ -220,3 +220,15 @@
 - WDA processing tests: 39/39 PASS. WDA source regression tests: 22/22 PASS. `git diff --check` clean; language-aggregation correction is committed as `eb3a443` on `feat/vad-before-asr-20261202`.
 - Android Gradle verification on VP49 remains blocked: Kotlin compile tasks complete, but fresh `testDebugUnitTest` fails during test discovery with `ClassNotFoundException` for the compiled test classes. The older UP-TO-DATE result is not counted as a fresh pass. Investigating the Gradle test classpath is separate from the completed WDA audio-processing run.
 - No CrewSync claim: no CrewSync endpoint or authoritative readback was available in this session.
+
+
+## Final incremental reconciliation and automation verification — 2026-12-02 19:31 +03
+
+- A new recording arrived after the 339-file snapshot. The recurring DriveSync task fetched it; the incremental ASR task initially skipped because the separate Russian-candidate reprocessing job held the shared ASR lock. This was an intentional lock-protected skip, not a lost run.
+- Russian-candidate reprocessing completed 29/29 with REVIEW_REQUIRED; no candidate was promoted to human-verified status. The ASR lock was released. The incremental runner then processed the new file and refreshed both report and audit artifacts.
+- Final current snapshot: 340 M4A / 340 manifest rows / 340 JSON outputs. Audit: 0 missing outputs, 0 source SHA mismatches, 0 manifest SHA mismatches, 0 manifest omissions, 0 size mismatches, 0 segment-bound errors, 0 invalid JSON, 0 missing local files, 0 duplicate Drive IDs, 0 partial files.
+- Current classifications: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 171 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH. Manual-review queue: 171. These are machine hypotheses; no human acceptance is claimed.
+- Updated reports: `C:\\StargradVoiceData\\reports\\transcript_all_review.md`, `transcript_review_queue.csv`, `transcript_all_summary.json`, `asr_integrity_audit_final.json`.
+- Both recurring WDA tasks are enabled: `StargradVoice-DriveSync` and `StargradVoice-ASR`, each scheduled every 5 minutes. Both have LastTaskResult 0; a manual scheduled ASR trigger completed with LastTaskResult 0 and released its lock. Incremental ASR waits for DriveSync lock release and uses a separate ASR lock to prevent overlapping runs.
+- Fresh Android Gradle unit tests on VP49 now PASS 42/42. Root cause of prior ClassNotFound failures was Gradle running from the non-ASCII Cyrillic user/project path. Using temporary ASCII drive aliases for both project root (H:) and Gradle user home (G:) made the fresh `testDebugUnitTest --rerun-tasks --no-daemon --max-workers=1` run succeed. No global path or user profile was changed.
+- Final source checks: WDA processing 39/39 PASS; WDA source regression 22/22 PASS; VP49 Android unit tests 42/42 PASS; `git diff --check` clean before docs update.
