@@ -137,3 +137,44 @@
 - GREEN test: test_native_stderr_retry.ps1 -Mode fixed passed (captured=True, exit=1, quotaMatch=True); PowerShell parser reported no syntax errors.
 - Increased the inter-file delay from 1500 ms to 5000 ms to reduce Google Drive per-minute quota pressure. Backups retained beside the script.
 - The current download process PID 7240 started before this patch and continues with the old in-memory script. The next scheduled/manual invocation will use the repaired script; failed IDs must be retried and checked in the manifest.
+
+## Operational update — WDA batch and ingestion migration (2026-12-02 17:50 +03)
+
+### WDA transcription batch seq128–169
+- Transferred 42 previously missing originals from VP49 to WDA using a one-time authenticated Tailscale receiver. Archive SHA-256 matched at both endpoints: B59E2E05B8E7AB14D16BB11C2A5E4E2F34F5359112583C4B81330BD3E9F1909F.
+- Extracted 42 files into C:\StargradVoiceData\incoming; no filename collisions and no zero-byte files.
+- Ran canonical independent Silero ONNX VAD → faster-whisper large-v3-turbo on WDA RTX 3060, CUDA int8_float16: 42/42 processed, 39 REVIEW_REQUIRED, 3 VAD_NO_SPEECH, 0 errors.
+- All 42 per-file JSON outputs exist. Rechecked each source SHA-256 against its output and checked segment bounds against original duration: 0 failures. Original M4A files remain unchanged.
+- Human-readable UTF-8 review transcript with source-relative times and UTC anchors: C:\StargradVoiceData\reports\transcript_seq128_169_review.md (806 lines). It is explicitly a hypothesis/review artifact, not accepted dialogue.
+- Processing test suite on WDA: 37/37 PASS.
+- Temporary one-shot HTTP receiver PID 17392 and receive_once.py were stopped/removed after hash-verified transfer.
+
+### DriveSync migration to WDA
+- Confirmed the only prior recurring DriveSync task was on VP49 and targeted C:\Stargrad-Voice-Data\Incoming; WDA had no recurring DriveSync task.
+- Created WDA-native downloader C:\StargradVoiceData\Sync-StargradVoice.ps1 and pinned gdrive launcher C:\StargradVoiceData\bin\gdrive.cmd; PowerShell parser: 0 errors. Script writes to WDA incoming, maintains its own manifest/SHA256, uses a lock and retries quota/transient TLS failures.
+- WDA OAuth initially authenticated the wrong Google identity (nik.gam@gmail.com). That local CLI token was logged out (no Google grant revoked). Correct identity on VP49 is stargradcamera@gmail.com.
+- WDA login is now awaiting OAuth authorization for the correct Google account. The scheduled task StargradVoice-DriveSync has been registered but deliberately DISABLED until auth is confirmed and the Drive folder listing returns the expected audio items. Do not enable until account and folder count are verified.
+- VP49 remains the existing downloader until WDA proves correct-account access and a successful download. Avoid simultaneous full Drive pulls to reduce API quota pressure.
+- CrewSync remains blocked: no connector/action, endpoint or task IDs are exposed.
+
+
+### Correct-account DriveSync activation — 2026-12-02 18:06 +03
+- WDA OAuth is now confirmed as the same Stargrad Camera Google account used by VP49; token auto-refresh is enabled. The earlier wrong WDA identity was logged out locally and not revoked.
+- WDA authenticated folder readback returned 323 M4A items. This supersedes the earlier 315-item count.
+- WDA scheduled task StargradVoice-DriveSync is ENABLED and RUNNING; it launches C:\StargradVoiceData\Sync-StargradVoice.ps1 every 5 minutes. Single-instance lock and IgnoreNew behavior prevent overlapping runs.
+- VP49 StargradVoice-DriveSync scheduled task is now DISABLED; the old VP49 process was stopped and its stale lock removed. WDA is the designated Drive ingestion target.
+- First WDA run hit Google Drive project-level 403 rateLimitExceeded during listing; script entered its bounded backoff/retry path. No successful full download is claimed yet. Continue reading the WDA log and verify manifest/local file count before acceptance.
+
+
+## WDA recovery checkpoint — 2026-12-02 18:48 +03
+
+- Refreshed Desktop Commander registration: WDA-8CC9492GHJ is online under device ID `c573aa1c-8121-4c19-af56-d462ca151701`.
+- Drive folder now lists 330 M4A (the 323-item count at 18:06 was stale). WDA is the only active ingestion target; VP49 DriveSync remains disabled.
+- Recovered WDA ingestion after the old lock was left behind. Manual sync started at 18:40; downloader verifies Drive byte size and SHA-256 before atomic rename and manifest append. At 18:48: 248 M4A in Incoming, 204 manifest rows, zero partial files at the last completed check; transfer still running. Google API 403 rateLimitExceeded is intermittent and handled by bounded backoff.
+- Fixed scheduled-task false failures: PowerShell localized the lock exception, so the English-message regex did not match and Task Scheduler returned exit 1. Lock handling now checks the lock path itself; direct overlap test returned exit 0, and a real scheduled-task invocation returned LastTaskResult 0. Five-minute recurring task remains enabled.
+- Added WDA all-ingested runner `C:\StargradVoiceData\run_all_ingested_vad_asr.py`. It inventories every incoming M4A, verifies SHA-256 against the Drive manifest when present, probes duration, and calls the canonical independent VAD → ASR runner. It does not overwrite the shared audio-quality report.
+- First all-ingested pass: 214 inputs, 183 existing outputs skipped only when source SHA/status match, 24 new REVIEW_REQUIRED, 7 VAD_NO_SPEECH, 0 errors. Processing progress reached 214/214; this is a partial archive pass because Drive ingestion is still active.
+- Forced-Russian diagnostic on seq181–183 returned no segments for all three files. Independent VAD found no speech intervals and only a short uncertain interval; seq181 source mean/max volume measured -63.9/-45.8 dBFS. These are not accepted transcripts.
+- WDA processing tests rerun: 37/37 PASS; all-ingested runner py_compile PASS.
+- Added two one-shot watchers: after manifest and Incoming reach all 330 files, rerun VAD/ASR over the complete archive; after that run reaches total=330, generate `reports\transcript_all_review.md`, `reports\transcript_review_queue.csv`, and `reports\transcript_all_summary.json`.
+- Acceptance remains pending until Drive manifest and local Incoming reconcile to 330, final ASR pass finishes with source hashes verified, final review artifacts are built, and the recurring task is confirmed healthy after ingestion.
