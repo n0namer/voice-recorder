@@ -174,13 +174,13 @@ def retry_vad_window(model, audio, window, language):
 
 def forced_align_segment_words(model, audio, text, segment_start_ms, segment_end_ms,
                                 source_duration_ms, language):
-    """Align the recognized text against the original audio using faster-whisper's own aligner."""
+    """Align recognized text, retrying zero-duration tokens in local audio context."""
     from faster_whisper.tokenizer import Tokenizer
     from faster_whisper.transcribe import merge_punctuations
 
     if not text or segment_end_ms <= segment_start_ms:
         return None
-    pad_ms = 200
+    pad_ms = 500
     crop_start_ms = max(0, int(segment_start_ms) - pad_ms)
     crop_end_ms = min(int(source_duration_ms), int(segment_end_ms) + pad_ms)
     crop = audio[int(crop_start_ms * 16):int(crop_end_ms * 16)]
@@ -196,18 +196,106 @@ def forced_align_segment_words(model, audio, text, segment_start_ms, segment_end
     tokens = [token for token in tokenizer.encode(text) if token < tokenizer.eot]
     if not tokens:
         return None
+    word_texts, word_token_groups = tokenizer.split_to_word_tokens(tokens)
     features = model.feature_extractor(crop)
     encoder_output = model.encode(features)
-    aligned = model.find_alignment(
-        tokenizer, [tokens], encoder_output, features.shape[-1] - 1,
-        median_filter_width=1,
-    )[0]
-    merge_punctuations(
-        aligned,
-        "\"'“¿([{-",
-        "\"'.。,，!！?？:：”)]}、",
-    )
 
+    candidates = []
+    for width in (1, 3, 5, 7):
+        aligned = model.find_alignment(
+            tokenizer, [tokens], encoder_output, features.shape[-1] - 1,
+            median_filter_width=width,
+        )[0]
+        if len(aligned) != len(word_texts):
+            continue
+        zero_count = sum(float(item["end"]) <= float(item["start"]) for item in aligned)
+        candidates.append((zero_count, width != 3, width, aligned))
+    if not candidates:
+        return None
+    aligned = min(candidates, key=lambda item: (item[0], item[1], item[2]))[3]
+
+    # Re-align each zero-duration word with a smaller token group and a local
+    # audio crop. This often resolves token collisions in otherwise good speech.
+    zero_indexes = [
+        index for index, item in enumerate(aligned)
+        if float(item["end"]) <= float(item["start"])
+    ]
+    for index in zero_indexes:
+        left_index = max(0, index - 2)
+        right_index = min(len(aligned), index + 3)
+        left = float(aligned[left_index]["start"])
+        right = float(aligned[right_index - 1]["end"])
+        center = (float(aligned[index]["start"]) + float(aligned[index]["end"])) / 2
+        if right <= left:
+            left = max(0.0, center - 1.2)
+            right = min(len(crop) / 16000.0, center + 1.2)
+        else:
+            left = max(0.0, left - 0.35)
+            right = min(len(crop) / 16000.0, right + 0.35)
+        if right <= left:
+            continue
+        sub_start_ms = crop_start_ms + int(round(left * 1000))
+        sub_end_ms = crop_start_ms + int(round(right * 1000))
+        sub_crop = audio[int(sub_start_ms * 16):int(sub_end_ms * 16)]
+        sub_tokens = [
+            token for group in word_token_groups[left_index:right_index]
+            for token in group
+        ]
+        if sub_crop.size == 0 or not sub_tokens:
+            continue
+        sub_features = model.feature_extractor(sub_crop)
+        sub_encoder = model.encode(sub_features)
+        for width in (1, 3, 5):
+            local = model.find_alignment(
+                tokenizer, [sub_tokens], sub_encoder, sub_features.shape[-1] - 1,
+                median_filter_width=width,
+            )[0]
+            target_index = index - left_index
+            if (len(local) == right_index - left_index
+                    and float(local[target_index]["end"]) > float(local[target_index]["start"])):
+                aligned[index]["start"] = left + float(local[target_index]["start"])
+                aligned[index]["end"] = left + float(local[target_index]["end"])
+                aligned[index]["probability"] = local[target_index].get("probability", 0.0)
+                break
+
+        if float(aligned[index]["end"]) <= float(aligned[index]["start"]):
+            center = float(aligned[index]["start"])
+            for chunk_size in (1, 2, 3):
+                if float(aligned[index]["end"]) > float(aligned[index]["start"]):
+                    break
+                left_index = max(0, index - chunk_size // 2)
+                right_index = min(len(aligned), left_index + chunk_size)
+                left_index = max(0, right_index - chunk_size)
+                sub_tokens = [
+                    token for group in word_token_groups[left_index:right_index]
+                    for token in group
+                ]
+                target_index = index - left_index
+                for radius in (0.4, 0.8, 1.2):
+                    if float(aligned[index]["end"]) > float(aligned[index]["start"]):
+                        break
+                    sub_left = max(0.0, center - radius)
+                    sub_right = min(len(crop) / 16000.0, center + radius)
+                    sub_start_ms = crop_start_ms + int(round(sub_left * 1000))
+                    sub_end_ms = crop_start_ms + int(round(sub_right * 1000))
+                    sub_crop = audio[int(sub_start_ms * 16):int(sub_end_ms * 16)]
+                    if sub_crop.size == 0 or not sub_tokens:
+                        continue
+                    sub_features = model.feature_extractor(sub_crop)
+                    sub_encoder = model.encode(sub_features)
+                    for width in (1, 3, 5, 7):
+                        local = model.find_alignment(
+                            tokenizer, [sub_tokens], sub_encoder,
+                            sub_features.shape[-1] - 1, median_filter_width=width,
+                        )[0]
+                        if (len(local) == right_index - left_index
+                                and float(local[target_index]["end"]) > float(local[target_index]["start"])):
+                            aligned[index]["start"] = sub_left + float(local[target_index]["start"])
+                            aligned[index]["end"] = sub_left + float(local[target_index]["end"])
+                            aligned[index]["probability"] = local[target_index].get("probability", 0.0)
+                            break
+
+    merge_punctuations(aligned, "\"'“¿([{-", "\"'.。,，!！?？:：”)]}、")
     result = []
     for item in aligned:
         token = item.get("word", "")
@@ -222,6 +310,7 @@ def forced_align_segment_words(model, audio, text, segment_start_ms, segment_end
             "probability": float(item.get("probability", 0.0)),
         })
     return result or None
+
 
 def capture_date_from_filename(file_name: str) -> str:
     """Return the source capture date encoded in a supported filename; never use download/FS time."""

@@ -192,6 +192,45 @@ class RunAsrVadTests(unittest.TestCase):
         self.assertEqual(entries[0][1], 5_000)
         self.assertEqual(info.language, "ru")
 
+    def test_forced_alignment_uses_local_micro_crop_to_recover_zero_token(self):
+        class FakeTokenizer:
+            eot = 99
+            def __init__(self, *args, **kwargs):
+                pass
+            def encode(self, text):
+                return [1, 2]
+            def split_to_word_tokens(self, tokens):
+                return [" hello", " world"], [[1], [2]]
+
+        class FakeAlignmentModel:
+            hf_tokenizer = object()
+            model = SimpleNamespace(is_multilingual=True)
+            def feature_extractor(self, audio):
+                return np.zeros((1, 80, 100), dtype=np.float32)
+            def encode(self, features):
+                return object()
+            def find_alignment(self, tokenizer, tokens, encoder, frames, median_filter_width):
+                ids = tokens[0]
+                if len(ids) == 1:
+                    return [[
+                        {"word": " hello", "start": 0.2, "end": 0.4, "probability": 0.9}
+                    ]]
+                return [[
+                    {"word": " hello", "start": 0.1, "end": 0.1, "probability": 0.0},
+                    {"word": " world", "start": 0.1, "end": 0.5, "probability": 0.9},
+                ]]
+
+        audio = np.zeros(10 * 16000, dtype=np.float32)
+        with patch("faster_whisper.tokenizer.Tokenizer", FakeTokenizer), patch(
+            "faster_whisper.transcribe.merge_punctuations", lambda words, prepend, append: None
+        ):
+            aligned = run_asr.forced_align_segment_words(
+                FakeAlignmentModel(), audio, "hello world", 2_000, 3_000, 10_000, "en"
+            )
+        self.assertEqual(len(aligned), 2)
+        self.assertGreater(aligned[0]["source_end_ms"], aligned[0]["source_start_ms"])
+        self.assertGreater(aligned[1]["source_end_ms"], aligned[1]["source_start_ms"])
+
     def test_retry_uses_second_decode_strategy_when_first_still_repeats(self):
         class SequenceModel:
             def __init__(self):
