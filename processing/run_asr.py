@@ -29,6 +29,38 @@ def load_report():
     p = ROOT / "quality" / "audio_quality_report.json"
     return json.loads(p.read_text(encoding="utf-8-sig"))
 
+
+def summarize_language_observations(observations):
+    """Choose the dominant language across VAD windows, not the first/noisiest crop."""
+    if not observations:
+        return None, 0.0
+    speech = [
+        (info, window) for info, window in observations
+        if window.get("kind") == "SPEECH" and not window.get("contains_uncertain")
+    ]
+    pool = speech or observations
+    scores = {}
+    for info, window in pool:
+        language = getattr(info, "language", None) or "unknown"
+        probability = max(0.0, min(1.0, float(getattr(info, "language_probability", 0.0))))
+        duration = max(1, int(window.get("end_ms", 0)) - int(window.get("start_ms", 0)))
+        scores[language] = scores.get(language, 0.0) + duration * max(probability, 0.01)
+    chosen = max(scores, key=scores.get)
+    chosen_observations = [
+        (info, window) for info, window in pool
+        if (getattr(info, "language", None) or "unknown") == chosen
+    ]
+    total_duration = sum(
+        max(1, int(window.get("end_ms", 0)) - int(window.get("start_ms", 0)))
+        for _, window in chosen_observations
+    )
+    probability = sum(
+        max(0.0, min(1.0, float(getattr(info, "language_probability", 0.0))))
+        * max(1, int(window.get("end_ms", 0)) - int(window.get("start_ms", 0)))
+        for info, window in chosen_observations
+    ) / total_duration
+    return chosen, round(probability, 4)
+
 def archive_previous_output(out_json: Path, out_txt: Path, stem: str) -> int:
     """Preserve the previous hypothesis before the compatibility 'latest' file is replaced."""
     versions = ROOT / "transcripts" / "versions" / stem
@@ -177,7 +209,7 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
             word_timestamps=True,
             vad_filter=False,
         )
-        language_observations.append(info)
+        language_observations.append((info, window))
         for segment in segments:
             text = (segment.text or "").strip()
             segment_start_ms, segment_end_ms = source_offsets_from_crop(
@@ -253,11 +285,7 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
             if text:
                 transcript_parts.append(text)
 
-    language_probability = (
-        min(float(info.language_probability) for info in language_observations)
-        if language_observations else 0.0
-    )
-    language = language_observations[0].language if language_observations else None
+    language, language_probability = summarize_language_observations(language_observations)
     weak_segments = [
         item for item in packed
         if item["avg_logprob"] < -0.8

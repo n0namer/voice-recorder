@@ -621,3 +621,6 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 
 
 - 2026-12-02 19:05 +03: OAuth restored and WDA DriveSync re-enabled/running against a refreshed 335-file Drive listing. 266-file ASR pass and integrity audit complete (266/266 outputs, zero hash/bounds/JSON failures; 103 machine-review items). Full current archive is still downloading; final ASR/report watchers will run after the sync snapshot is local. See dated VAD plan for exact counts and paths.
+
+
+- 2026-12-02 19:13 +03: fixed ASR language aggregation to avoid first uncertain crop dominating file language; duration-weighted clean-speech windows now determine language. Added two tests; processing suite 39/39 PASS. DriveSync still running (319 Incoming / 275 manifest / 0 partials); final archive run pending.

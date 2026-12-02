@@ -197,3 +197,12 @@
 - The 266-file ASR pass completed: 214 SHA/status-matched existing outputs skipped; 36 newly processed REVIEW_REQUIRED and 16 VAD_NO_SPEECH. Full 266-output report generated at `reports\transcript_all_review.md`; review CSV at `reports\transcript_review_queue.csv`; summary at `reports\transcript_all_summary.json`.
 - Independent 266-file integrity audit: 266/266 outputs present; 0 source SHA mismatches; 0 manifest SHA mismatches; 0 segment-bound violations; 0 invalid JSON. Status counts: TRANSCRIBED 19, TRANSCRIBED_REVIEW 72, REVIEW_REQUIRED 103, NO_SIGNAL 40, VAD_NO_SPEECH 32. Review queue has 103 files; none are human-verified.
 - Final ASR/report watchers remain active. The ASR watcher threshold is 330, so it will wait until the current 335-item Drive snapshot is fully local and the downloader has exited; the canonical runner inventories all incoming files at that point. Full 335+ acceptance remains pending.
+
+
+## Language aggregation correction — 2026-12-02 19:13 +03
+
+- Found a real ASR metadata defect: file-level language was taken from the first VAD crop and confidence was the minimum across all crops. A 1-second uncertain/noise crop could therefore label a file `en/0.18` even when later speech windows independently detected Russian at 0.99–1.00.
+- Patched `processing/run_asr.py`: summarize language from clean SPEECH windows first, weighted by window duration and model confidence; fall back to all windows only when no clean speech window exists. Uncertain VAD still forces REVIEW_REQUIRED; this changes language metadata, not human acceptance.
+- Added two regression tests for noisy first crop and all-uncertain fallback. Processing suite: 39/39 PASS; py_compile PASS.
+- The 295-file incremental ASR run completed with 266 SHA/status-matched skips, 24 newly processed REVIEW_REQUIRED and 5 VAD_NO_SPEECH; 0 runtime errors. The next full-archive run will use the corrected language aggregation.
+- At 19:13, DriveSync remains RUNNING with 319 Incoming / 275 manifest / 0 partial files; 335 was the last explicit folder snapshot and new recordings continue arriving. Full ingestion and final ASR audit remain pending.

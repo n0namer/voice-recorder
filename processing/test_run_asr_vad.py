@@ -129,5 +129,30 @@ class RunAsrVadTests(unittest.TestCase):
         self.assertEqual(output["unmapped_words"][0]["word"], " привет")
 
 
+    def test_language_summary_ignores_short_uncertain_first_crop(self):
+        observations = [
+            (SimpleNamespace(language="en", language_probability=0.18),
+             {"kind": "UNCERTAIN", "contains_uncertain": True, "start_ms": 0, "end_ms": 1000}),
+            (SimpleNamespace(language="ru", language_probability=0.99),
+             {"kind": "SPEECH", "contains_uncertain": False, "start_ms": 10_000, "end_ms": 20_000}),
+            (SimpleNamespace(language="ru", language_probability=0.98),
+             {"kind": "SPEECH", "contains_uncertain": False, "start_ms": 30_000, "end_ms": 60_000}),
+        ]
+        language, probability = run_asr.summarize_language_observations(observations)
+        self.assertEqual(language, "ru")
+        self.assertAlmostEqual(probability, (0.99 * 10_000 + 0.98 * 30_000) / 40_000, places=4)
+
+    def test_language_summary_falls_back_when_all_windows_are_uncertain(self):
+        observations = [
+            (SimpleNamespace(language="en", language_probability=0.18),
+             {"kind": "UNCERTAIN", "contains_uncertain": True, "start_ms": 0, "end_ms": 1000}),
+            (SimpleNamespace(language="ru", language_probability=0.97),
+             {"kind": "UNCERTAIN", "contains_uncertain": True, "start_ms": 5000, "end_ms": 10_000}),
+        ]
+        language, probability = run_asr.summarize_language_observations(observations)
+        self.assertEqual(language, "ru")
+        self.assertAlmostEqual(probability, 0.97, places=4)
+
+
 if __name__ == "__main__":
     unittest.main()
