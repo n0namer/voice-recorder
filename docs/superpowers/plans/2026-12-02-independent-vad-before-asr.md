@@ -178,3 +178,13 @@
 - WDA processing tests rerun: 37/37 PASS; all-ingested runner py_compile PASS.
 - Added two one-shot watchers: after manifest and Incoming reach all 330 files, rerun VAD/ASR over the complete archive; after that run reaches total=330, generate `reports\transcript_all_review.md`, `reports\transcript_review_queue.csv`, and `reports\transcript_all_summary.json`.
 - Acceptance remains pending until Drive manifest and local Incoming reconcile to 330, final ASR pass finishes with source hashes verified, final review artifacts are built, and the recurring task is confirmed healthy after ingestion.
+
+
+## OAuth blocker — 2026-12-02 18:55 +03
+
+- Drive CLI auth status changed to `Not logged in`; the previously expected WDA token file under `%USERPROFILE%\.gemini\antigravity\plugin_data\gdrive\token.json` is absent. This is the direct cause of per-file `no credentials found` errors beginning at seq264.
+- Sync process is stopped; no active downloader and no partial files. Current WDA counts: 266 M4A in Incoming, 222 manifest rows, 0 .part files. The 330-item Drive folder is not fully ingested.
+- The recurring task remains enabled. Its 18:53 overlap/lock invocation returned LastTaskResult 0; next scheduled run is 18:58. It will resume after OAuth is restored.
+- Re-authentication was started on WDA for the existing Stargrad Camera account. Chrome is open on WDA at Google's unverified-app warning for the Google Antigravity OAuth client; the browser shows the account stargradcamera@gmail.com and requires the user to click `Войти в аккаунт` and review/approve the requested Drive access. No approval was clicked by the agent.
+- The ASR-after-sync and transcript-report watchers remain waiting for 330 verified local files and 330 completed ASR outputs.
+- Next action is user approval in the visible WDA Chrome window; after callback, verify `gdrive auth status`, restart/resume DriveSync, reconcile all 330 IDs/files/hashes, then let the watchers run final ASR and report generation.

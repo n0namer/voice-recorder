@@ -615,3 +615,6 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 
 
 - WDA recovery checkpoint 2026-12-02 18:48 +03: refreshed remote device ID, recovered WDA DriveSync, repaired localized stale-lock handling (scheduled-task exit 0), 330 Drive M4A target; ingestion and full-archive ASR/report watchers are running. At checkpoint: 248 Incoming / 204 manifest, 214-file ASR pass complete (183 SHA-matched skips, 24 REVIEW_REQUIRED, 7 VAD_NO_SPEECH, 0 errors), 37/37 tests pass. Full archive acceptance is still pending; see the dated VAD plan for evidence and watcher paths.
+
+
+- 2026-12-02 18:55 +03 blocker update: WDA gdrive auth token is absent; sync stopped at 266 Incoming / 222 manifest / 0 partials. WDA Chrome is waiting on the Google Antigravity OAuth warning for stargradcamera@gmail.com; user approval is required. No consent was clicked by the agent. Recurring DriveSync is enabled and will resume after OAuth restoration; final ASR/report watchers remain waiting. See dated VAD plan for evidence.
