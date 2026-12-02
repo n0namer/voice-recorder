@@ -24,3 +24,6 @@ local.properties
 *.keystore
 keystore.properties
 google-services.json
+
+# Local Superpowers execution ledgers and review artifacts
+/.superpowers/
