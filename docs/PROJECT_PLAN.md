@@ -588,3 +588,17 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 [executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
 
 [executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
+
+## 15. Independent VAD before ASR — active implementation (2026-12-02)
+
+- Source of truth: docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md.
+- WDA reconciliation found existing operational scripts in C:\StargradVoiceData: asr_batch.py, asr_finalize.py, and silence_scan_non_asr_text.py. The latter is a post-ASR diagnostic, not a pre-ASR VAD gate.
+- Canonical repo runner: processing/run_asr.py. It currently uses faster-whisper internal VAD and has a whole-file no-VAD fallback path; this must be replaced by an independent pre-ASR VAD gate.
+- Runtime has onnxruntime, numpy, faster-whisper 1.2.1, and its Silero ONNX asset; standalone VAD will load a copied asset from C:\StargradVoiceData\models\silero_vad_v6.onnx without importing faster-whisper.
+- Baseline processing suite on WDA: 18/18 PASS at commit df972e543024d70aecb6406f1e1791e6add3839f.
+- Status: implementation in progress; no production DB changes and no original audio modifications.
+- CrewSync sync: blocked because no CrewSync tool/connector or task endpoint is available in this session. Do not report tasks synced there until authoritative readback exists.
+
+
+- 2026-12-02 VAD/ASR implementation evidence and cross-machine data reconciliation: see docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md (Execution evidence section).
+- M4A metadata fallback: validated on five WDA files; derive start from embedded creation_time minus source duration (1 s uncertainty), and cross-check rather than override explicit filename UTC.

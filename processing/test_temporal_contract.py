@@ -56,3 +56,64 @@ class OutputArchiveTests(unittest.TestCase):
                 self.assertEqual(out_json.read_text(encoding="utf-8"), '{"hypothesis": "old"}')
             finally:
                 run_asr.ROOT = original_root
+
+
+class WdaFilenameCompatibilityTests(unittest.TestCase):
+    def test_existing_wda_filename_preserves_timezone_and_utc(self):
+        result = capture_time_from_filename(
+            "rec_mid4153_tm20261201T120002+0300_utc1796115602_seq00000087.m4a"
+        )
+        self.assertEqual(
+            result["recording_started_at_utc"], "2026-12-01T09:00:02.000Z"
+        )
+        self.assertEqual(result["capture_time_quality"], "DEVICE_RECORDED")
+        self.assertEqual(result["capture_device_short_id"], "4153")
+        self.assertEqual(result["segment_sequence"], 87)
+
+
+    def test_device_local_filename_without_timezone_does_not_invent_utc(self):
+        result = capture_time_from_filename(
+            "rec_mid4153_dt20261130_tm225818_ms550_seq00000036.m4a"
+        )
+        self.assertIsNone(result["recording_started_at_utc"])
+        self.assertEqual(result["capture_time_quality"], "UNKNOWN")
+        self.assertEqual(result["capture_device_short_id"], "4153")
+        self.assertEqual(result["segment_sequence"], 36)
+
+
+class ContainerCreationTimeTests(unittest.TestCase):
+    def test_local_only_filename_derives_utc_from_m4a_end_time_minus_duration(self):
+        from temporal_contract import apply_container_creation_time
+        capture = capture_time_from_filename(
+            "rec_mid4153_dt20261130_tm225818_ms550_seq00000036.m4a"
+        )
+        enriched = apply_container_creation_time(
+            capture, "2026-11-30T20:03:19.000000Z", 300_800
+        )
+        self.assertEqual(
+            enriched["recording_started_at_utc"], "2026-11-30T19:58:18.200Z"
+        )
+        self.assertEqual(enriched["capture_time_quality"], "DERIVED_FROM_CONTAINER_END_TIME")
+        self.assertEqual(enriched["capture_time_uncertainty_ms"], 1000)
+
+    def test_explicit_filename_utc_remains_canonical_and_is_cross_checked(self):
+        from temporal_contract import apply_container_creation_time
+        capture = capture_time_from_filename(
+            "rec_mid4153_tm20261201T004603+0300_utc1796075163_seq00000058.m4a"
+        )
+        enriched = apply_container_creation_time(
+            capture, "2026-11-30T21:51:04.000000Z", 300_480
+        )
+        self.assertEqual(
+            enriched["recording_started_at_utc"], "2026-11-30T21:46:03.000Z"
+        )
+        self.assertEqual(enriched["container_start_crosscheck_delta_ms"], 520)
+        self.assertFalse(enriched["capture_time_conflict"])
+
+    def test_missing_container_time_does_not_invent_utc(self):
+        from temporal_contract import apply_container_creation_time
+        capture = capture_time_from_filename(
+            "rec_mid4153_dt20261130_tm225818_ms550_seq00000036.m4a"
+        )
+        enriched = apply_container_creation_time(capture, None, 300_800)
+        self.assertIsNone(enriched["recording_started_at_utc"])

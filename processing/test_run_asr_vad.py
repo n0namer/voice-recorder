@@ -1,0 +1,133 @@
+import json
+import logging
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+import run_asr
+
+
+FILENAME = "rec_midA1B2_dt20261201_tm153500+0300_ms254_utc1796128500_seq00000042.m4a"
+
+
+class FakeVad:
+    def __init__(self, intervals):
+        self.intervals = intervals
+
+    def analyze(self, audio):
+        return self.intervals
+
+
+class FakeAsrModel:
+    def __init__(self, word_start=0.2, word_end=0.3):
+        self.calls = []
+        self.word_start = word_start
+        self.word_end = word_end
+
+    def transcribe(self, audio, **kwargs):
+        self.calls.append((audio, kwargs))
+        word = SimpleNamespace(start=self.word_start, end=self.word_end, word=" привет", probability=0.98)
+        segment = SimpleNamespace(
+            start=0.1, end=0.5, text=" привет",
+            avg_logprob=-0.2, no_speech_prob=0.01, compression_ratio=1.1,
+            words=[word],
+        )
+        info = SimpleNamespace(language="ru", language_probability=0.98)
+        return iter([segment]), info
+
+
+class RunAsrVadTests(unittest.TestCase):
+    def run_in_temp_root(self, model, intervals, duration_s=30):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        (root / "incoming").mkdir()
+        (root / "transcripts" / "raw").mkdir(parents=True)
+        (root / "incoming" / FILENAME).write_bytes(b"fixture-original")
+        row = {
+            "file": FILENAME,
+            "sha256": None,
+            "duration_s": duration_s,
+            "sample_rate": 16000,
+            "channels": 1,
+            "mean_volume_db": -35.0,
+            "max_volume_db": -12.0,
+        }
+        args = SimpleNamespace(model="large-v3-turbo")
+        with patch.object(run_asr, "ROOT", root), patch.object(
+            run_asr, "decode_audio_file",
+            return_value=np.zeros(int(duration_s * 16000), dtype=np.float32),
+            create=True,
+        ):
+            result = run_asr.transcribe_one(
+                model, row, args, logging.getLogger("test_run_asr_vad"),
+                vad_detector=FakeVad(intervals),
+            )
+            output = json.loads((root / "transcripts" / "raw" / (Path(FILENAME).stem + ".json")).read_text(encoding="utf-8"))
+        return result, output
+
+    def test_vad_no_speech_never_calls_asr_and_keeps_full_timeline(self):
+        model = FakeAsrModel()
+        intervals = [{
+            "kind": "DIGITAL_SILENCE", "start_ms": 0, "end_ms": 300_000,
+            "mean_speech_probability": 0.0, "peak_rms_dbfs": -100.0,
+        }]
+        result, output = self.run_in_temp_root(model, intervals, duration_s=300)
+        self.assertEqual(model.calls, [])
+        self.assertEqual(result["status"], "VAD_NO_SPEECH")
+        self.assertEqual(output["status"], "VAD_NO_SPEECH")
+        self.assertEqual(output["source_duration_ms"], 300_000)
+        self.assertEqual(output["vad_intervals"][0]["end_ms"], 300_000)
+
+    def test_only_speech_crops_are_transcribed_and_offsets_return_to_original(self):
+        model = FakeAsrModel()
+        intervals = [
+            {"kind": "SPEECH", "start_ms": 10_000, "end_ms": 11_000,
+             "mean_speech_probability": 0.9, "peak_rms_dbfs": -25.0},
+            {"kind": "DIGITAL_SILENCE", "start_ms": 11_000, "end_ms": 20_000,
+             "mean_speech_probability": 0.0, "peak_rms_dbfs": -100.0},
+            {"kind": "SPEECH", "start_ms": 20_000, "end_ms": 21_000,
+             "mean_speech_probability": 0.9, "peak_rms_dbfs": -25.0},
+        ]
+        result, output = self.run_in_temp_root(model, intervals)
+        self.assertEqual(len(model.calls), 2)
+        self.assertTrue(all(call[1]["vad_filter"] is False for call in model.calls))
+        self.assertEqual(result["status"], "ASR_COMPLETED")
+        segments = output["segments"]
+        self.assertEqual([(s["source_start_ms"], s["source_end_ms"]) for s in segments],
+                         [(9_850, 10_250), (19_850, 20_250)])
+        words = [s["words"][0] for s in segments]
+        self.assertEqual([(w["source_offset_ms"], w["source_end_ms"]) for w in words],
+                         [(9_950, 10_050), (19_950, 20_050)])
+        self.assertEqual(segments[0]["event_time_utc"], "2026-12-01T12:35:10.104Z")
+        self.assertEqual(words[1]["event_time_utc"], "2026-12-01T12:35:20.204Z")
+
+    def test_uncertain_window_is_sent_to_asr_but_requires_review(self):
+        model = FakeAsrModel()
+        intervals = [{
+            "kind": "UNCERTAIN", "start_ms": 5_000, "end_ms": 6_000,
+            "mean_speech_probability": 0.2, "peak_rms_dbfs": -55.0,
+        }]
+        result, output = self.run_in_temp_root(model, intervals)
+        self.assertEqual(len(model.calls), 1)
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertTrue(output["needs_review"])
+
+
+    def test_zero_duration_word_timestamp_is_preserved_for_review_not_fatal(self):
+        model = FakeAsrModel(word_start=0.2, word_end=0.2)
+        intervals = [{
+            "kind": "SPEECH", "start_ms": 5_000, "end_ms": 6_000,
+            "mean_speech_probability": 0.9, "peak_rms_dbfs": -35.0,
+        }]
+        result, output = self.run_in_temp_root(model, intervals)
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertIn("INVALID_WORD_TIMESTAMPS", output["review_reasons"])
+        self.assertEqual(output["unmapped_words"][0]["word"], " привет")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,11 +2,13 @@ from __future__ import annotations
 import argparse, csv, hashlib, json, logging, os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from datetime import datetime, timezone
-from temporal_contract import capture_time_from_filename, seconds_to_source_ms
+from temporal_contract import capture_time_from_filename, source_offsets_from_crop, event_time_from_source_offset, apply_container_creation_time
+from vad_gate import decode_audio_file, build_asr_windows, SileroOnnxVAD, probe_container_creation_time
 
 ROOT = Path(r"C:\StargradVoiceData")
 REPO = Path(r"C:\Users\USER\Documents\DEV\Stargrad\voice-recorder")
 FFMPEG = r"C:\Users\USER\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg.Essentials_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-essentials_build\bin\ffmpeg.EXE"
+FFPROBE = str(Path(FFMPEG).with_name("ffprobe.EXE"))
 
 def setup_cuda_dlls():
     sp = ROOT / ".venv" / "Lib" / "site-packages" / "nvidia"
@@ -40,7 +42,7 @@ def archive_previous_output(out_json: Path, out_txt: Path, stem: str) -> int:
             shutil.copy2(out_txt, versions / f"{archive_id}.txt")
     return len(list(versions.glob("*.json"))) + 1
 
-def transcribe_one(model, row, args, logger):
+def transcribe_one(model, row, args, logger, vad_detector=None):
     source = ROOT / "incoming" / row["file"]
     stem = source.stem
     out_json = ROOT / "transcripts" / "raw" / f"{stem}.json"
@@ -56,162 +58,267 @@ def transcribe_one(model, row, args, logger):
         actual_sha = h.hexdigest()
         if actual_sha != sha:
             raise RuntimeError(f"Source SHA-256 mismatch: expected {sha}, got {actual_sha}")
+    completed_statuses = {
+        "ASR_COMPLETED", "REVIEW_REQUIRED", "VAD_NO_SPEECH",
+        "TRANSCRIBED", "TRANSCRIBED_REVIEW", "NO_SIGNAL", "NO_SPEECH",
+    }
     if out_json.exists() and not args.force:
         try:
             old = json.loads(out_json.read_text(encoding="utf-8"))
-            if old.get("source_sha256") == sha and old.get("status") in {"TRANSCRIBED", "TRANSCRIBED_REVIEW", "NO_SIGNAL", "NO_SPEECH"}:
-                return {"file": row["file"], "status": "SKIPPED_EXISTING", "segments": len(old.get("segments", [])), "duration_s": row.get("duration_s")}
+            if old.get("source_sha256") == sha and old.get("status") in completed_statuses:
+                return {
+                    "file": row["file"], "status": "SKIPPED_EXISTING",
+                    "segments": len(old.get("segments", [])),
+                    "duration_s": row.get("duration_s"),
+                }
         except Exception:
             pass
 
     run_number = archive_previous_output(out_json, out_txt, stem)
     asr_run_id = str(uuid.uuid4())
-    mean = row.get("mean_volume_db")
-    peak = row.get("max_volume_db")
     capture_time = capture_time_from_filename(row["file"])
+    if vad_detector is None:
+        vad_detector = SileroOnnxVAD(ROOT / "models" / "silero_vad_v6.onnx")
+
+    started = time.time()
+    audio = decode_audio_file(source, FFMPEG)
+    source_duration_ms = int(round(len(audio) * 1000 / 16_000))
+    container_creation_time_utc = probe_container_creation_time(source, FFPROBE)
+    capture_time = apply_container_creation_time(
+        capture_time, container_creation_time_utc, source_duration_ms
+    )
+    if source_duration_ms <= 0:
+        raise ValueError(f"Decoded source has no duration: {row['file']}")
+    vad_intervals = vad_detector.analyze(audio)
+    asr_windows = build_asr_windows(
+        vad_intervals, merge_gap_ms=1500, context_pad_ms=250,
+        min_window_ms=1000, source_duration_ms=source_duration_ms,
+    )
+
     result = {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "asr_run_id": asr_run_id,
         "asr_run_number": run_number,
         "recording_time_contract": "stargrad-speech-time-v1",
         "source_file": row["file"],
         "source_sha256": sha,
-        "source_duration_s": row.get("duration_s"),
-        "source_sample_rate": row.get("sample_rate"),
-        "source_channels": row.get("channels"),
-        "source_mean_volume_dbfs": mean,
-        "source_peak_volume_dbfs": peak,
+        "source_duration_s": source_duration_ms / 1000.0,
+        "source_duration_ms": source_duration_ms,
+        "source_sample_rate": 16_000,
+        "source_channels": 1,
+        "source_mean_volume_dbfs": row.get("mean_volume_db"),
+        "source_peak_volume_dbfs": row.get("max_volume_db"),
         "source_start_ms": 0,
+        "source_end_ms": source_duration_ms,
         **capture_time,
         "model": args.model,
+        "vad_model": "Silero VAD v6 ONNX",
+        "vad_engine": "onnxruntime",
         "language": None,
         "language_probability": None,
-        "audio_variant": "original",
+        "audio_variant": "original_source_crops_in_memory",
         "gain_db": 0.0,
         "status": None,
+        "pipeline_status": None,
+        "vad_intervals": vad_intervals,
+        "speech_intervals": [x for x in vad_intervals if x["kind"] == "SPEECH"],
+        "uncertain_intervals": [x for x in vad_intervals if x["kind"] == "UNCERTAIN"],
+        "noise_intervals": [x for x in vad_intervals if x["kind"] == "NOISE"],
+        "silence_intervals": [x for x in vad_intervals if x["kind"] == "DIGITAL_SILENCE"],
+        "asr_windows": asr_windows,
         "segments": [],
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
     }
 
-    # AAC-encoded digital silence measures exactly -91 dBFS in this batch.
-    if mean is not None and peak is not None and mean <= -90 and peak <= -90:
-        result["status"] = "NO_SIGNAL"
-        result["note"] = "Near-digital silence by source measurement; no transcript fabricated."
+    if not asr_windows:
+        kinds = {item["kind"] for item in vad_intervals}
+        signal_class = (
+            "DIGITAL_SILENCE" if kinds <= {"DIGITAL_SILENCE"} else
+            "NOISE" if kinds <= {"NOISE", "DIGITAL_SILENCE"} else
+            "NON_SPEECH"
+        )
+        result.update({
+            "status": "VAD_NO_SPEECH",
+            "pipeline_status": "VAD_NO_SPEECH",
+            "signal_class": signal_class,
+            "needs_review": bool(capture_time.get("capture_time_conflict")),
+            "review_reasons": ["CAPTURE_TIME_CONFLICT"] if capture_time.get("capture_time_conflict") else [],
+            "transcription_mode": "independent_vad_no_speech",
+            "processing_seconds": round(time.time() - started, 2),
+            "note": "No speech or uncertain intervals detected; ASR was not invoked.",
+        })
         atomic_json(out_json, result)
-        out_txt.write_text("[NO_SIGNAL: near-digital silence]\n", encoding="utf-8")
-        logger.info("NO_SIGNAL %s", row["file"])
-        return {"file": row["file"], "status": "NO_SIGNAL", "segments": 0, "duration_s": row.get("duration_s")}
+        out_txt.write_text(f"[VAD_NO_SPEECH: {signal_class}]\n", encoding="utf-8")
+        logger.info("VAD_NO_SPEECH %s class=%s", row["file"], signal_class)
+        return {
+            "file": row["file"], "status": "VAD_NO_SPEECH",
+            "segments": 0, "duration_s": result["source_duration_s"],
+            "signal_class": signal_class,
+        }
 
-    audio_input = source
-    gain_db = 0.0
-    if mean is not None and peak is not None and (mean <= -55 or (args.only_no_speech and mean <= -45)):
-        gain_db = min(30.0, max(0.0, -6.0 - float(peak)))
-        prepared = ROOT / "prepared" / "asr_gain" / f"{stem}_gain{gain_db:.1f}dB.wav"
-        prepared.parent.mkdir(parents=True, exist_ok=True)
-        if not prepared.exists():
-            cmd = [FFMPEG, "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
-                   "-map", "0:a:0", "-af", f"volume={gain_db:.2f}dB", "-ar", "16000", "-ac", "1",
-                   "-c:a", "pcm_s16le", str(prepared)]
-            cp = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-            if cp.returncode:
-                raise RuntimeError(f"FFmpeg gain preparation failed: {cp.stderr[-1000:]}")
-        audio_input = prepared
-        result["audio_variant"] = "derived_peak_normalized"
-        result["gain_db"] = round(gain_db, 2)
-
-    started = time.time()
-    segments, info = model.transcribe(
-        str(audio_input),
-        task="transcribe",
-        language=None,
-        beam_size=5,
-        condition_on_previous_text=False,
-        word_timestamps=True,
-        vad_filter=True,
-        vad_parameters={
-            "threshold": 0.35,
-            "min_speech_duration_ms": 250,
-            "min_silence_duration_ms": 500,
-            "speech_pad_ms": 200,
-        },
-    )
     packed = []
-    def collect_segments(segment_iter):
-        collected = []
-        duration_ms = seconds_to_source_ms(row.get("duration_s") or 0)
-        for s in segment_iter:
-            segment_start_ms = seconds_to_source_ms(s.start)
-            segment_end_ms = seconds_to_source_ms(s.end)
-            if segment_start_ms < 0 or segment_end_ms <= segment_start_ms or segment_end_ms > duration_ms:
-                raise ValueError(f"ASR segment offsets outside original source: {segment_start_ms}-{segment_end_ms} ms / {duration_ms} ms")
+    unmapped_words = []
+    language_observations = []
+    transcript_parts = []
+    for window_index, window in enumerate(asr_windows, 1):
+        crop_start_ms = int(window["start_ms"])
+        crop_end_ms = int(window["end_ms"])
+        sample_start = int(round(crop_start_ms * 16_000 / 1000))
+        sample_end = int(round(crop_end_ms * 16_000 / 1000))
+        crop_audio = audio[sample_start:sample_end]
+        if crop_audio.size == 0:
+            raise ValueError(f"Empty VAD crop {crop_start_ms}-{crop_end_ms} ms in {row['file']}")
+        segments, info = model.transcribe(
+            crop_audio,
+            task="transcribe",
+            language=None,
+            beam_size=5,
+            condition_on_previous_text=False,
+            word_timestamps=True,
+            vad_filter=False,
+        )
+        language_observations.append(info)
+        for segment in segments:
+            text = (segment.text or "").strip()
+            segment_start_ms, segment_end_ms = source_offsets_from_crop(
+                crop_start_ms, segment.start, segment.end
+            )
+            if segment_start_ms < 0 or segment_end_ms <= segment_start_ms or segment_end_ms > source_duration_ms:
+                raise ValueError(
+                    f"ASR offsets outside original source: {segment_start_ms}-{segment_end_ms} ms / {source_duration_ms} ms"
+                )
             words = []
-            for w in (s.words or []):
-                word_start_ms = seconds_to_source_ms(w.start)
-                word_end_ms = seconds_to_source_ms(w.end)
-                if word_start_ms < segment_start_ms or word_end_ms <= word_start_ms or word_end_ms > segment_end_ms:
-                    raise ValueError(f"ASR word offsets outside segment: {word_start_ms}-{word_end_ms} ms / {segment_start_ms}-{segment_end_ms} ms")
+            for word in (segment.words or []):
+                if word.start is None or word.end is None:
+                    unmapped_words.append({
+                        "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
+                        "vad_window_index": window_index, "reason": "MISSING_WORD_TIMESTAMP",
+                    })
+                    continue
+                try:
+                    word_start_ms, word_end_ms = source_offsets_from_crop(
+                        crop_start_ms, word.start, word.end
+                    )
+                except ValueError:
+                    unmapped_words.append({
+                        "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
+                        "vad_window_index": window_index, "reason": "NON_POSITIVE_WORD_INTERVAL",
+                    })
+                    continue
+                if word_start_ms < segment_start_ms or word_end_ms > segment_end_ms:
+                    unmapped_words.append({
+                        "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
+                        "vad_window_index": window_index, "reason": "WORD_OUTSIDE_SEGMENT",
+                    })
+                    continue
                 words.append({
-                    "start": round(float(w.start), 3),
-                    "end": round(float(w.end), 3),
+                    "start": round(word_start_ms / 1000.0, 3),
+                    "end": round(word_end_ms / 1000.0, 3),
+                    "source_offset_ms": word_start_ms,
                     "source_start_ms": word_start_ms,
                     "source_end_ms": word_end_ms,
-                    "word": w.word,
-                    "token_raw": w.word,
-                    "probability": round(float(w.probability), 4),
+                    "event_time_utc": event_time_from_source_offset(
+                        capture_time.get("recording_started_at_utc"), word_start_ms
+                    ),
+                    "event_end_utc": event_time_from_source_offset(
+                        capture_time.get("recording_started_at_utc"), word_end_ms
+                    ),
+                    "word": word.word,
+                    "token_raw": word.word,
+                    "probability": round(float(word.probability), 4),
                     "alignment_method": "ASR_NATIVE",
                 })
-            collected.append({
-                "start": round(float(s.start), 3),
-                "end": round(float(s.end), 3),
+            item = {
+                "start": round(segment_start_ms / 1000.0, 3),
+                "end": round(segment_end_ms / 1000.0, 3),
+                "source_offset_ms": segment_start_ms,
                 "source_start_ms": segment_start_ms,
                 "source_end_ms": segment_end_ms,
-                "text": s.text.strip(),
-                "text_raw": s.text.strip(),
-                "avg_logprob": round(float(s.avg_logprob), 4),
-                "no_speech_prob": round(float(s.no_speech_prob), 4),
-                "compression_ratio": round(float(s.compression_ratio), 4),
+                "event_time_utc": event_time_from_source_offset(
+                    capture_time.get("recording_started_at_utc"), segment_start_ms
+                ),
+                "event_end_utc": event_time_from_source_offset(
+                    capture_time.get("recording_started_at_utc"), segment_end_ms
+                ),
+                "text": text,
+                "text_raw": text,
+                "avg_logprob": round(float(segment.avg_logprob), 4),
+                "no_speech_prob": round(float(segment.no_speech_prob), 4),
+                "compression_ratio": round(float(segment.compression_ratio), 4),
                 "words": words,
-            })
-        return collected
+                "vad_window_kind": window["kind"],
+                "vad_window_index": window_index,
+            }
+            packed.append(item)
+            if text:
+                transcript_parts.append(text)
 
-    packed = collect_segments(segments)
-    transcription_mode = "vad"
-    if not packed and (gain_db > 0 or args.fallback_no_vad):
-        logger.info("VAD_EMPTY_FALLBACK_NO_VAD %s", row["file"])
-        segments, info = model.transcribe(
-            str(audio_input), task="transcribe", language=None, beam_size=5,
-            condition_on_previous_text=False, word_timestamps=True, vad_filter=False,
-        )
-        packed = collect_segments(segments)
-        transcription_mode = "no_vad_fallback"
-
-    result["transcription_mode"] = transcription_mode
-    result["language"] = info.language
-    result["language_probability"] = round(float(info.language_probability), 4)
-    result["segments"] = packed
-    result["processing_seconds"] = round(time.time() - started, 2)
-    weak_segments = [s for s in packed if s["avg_logprob"] < -0.8 or s["compression_ratio"] > 2.4]
-    result["needs_review"] = (
-        (mean is not None and mean <= -55)
-        or info.language_probability < 0.75
-        or transcription_mode == "no_vad_fallback"
-        or bool(weak_segments)
-        or any(s["no_speech_prob"] > 0.5 for s in packed)
+    language_probability = (
+        min(float(info.language_probability) for info in language_observations)
+        if language_observations else 0.0
     )
-    result["status"] = ("TRANSCRIBED_REVIEW" if result["needs_review"] else "TRANSCRIBED") if packed else "NO_SPEECH"
+    language = language_observations[0].language if language_observations else None
+    weak_segments = [
+        item for item in packed
+        if item["avg_logprob"] < -0.8
+        or item["compression_ratio"] > 2.4
+        or item["no_speech_prob"] > 0.5
+    ]
+    has_uncertain = any(window["contains_uncertain"] for window in asr_windows)
+    has_invalid_word_timestamps = bool(unmapped_words)
+    has_capture_time_conflict = bool(capture_time.get("capture_time_conflict"))
+    needs_review = (
+        has_uncertain
+        or has_invalid_word_timestamps
+        or has_capture_time_conflict
+        or not transcript_parts
+        or language_probability < 0.75
+        or bool(weak_segments)
+    )
+    status = "REVIEW_REQUIRED" if needs_review else "ASR_COMPLETED"
+    result.update({
+        "status": status,
+        "pipeline_status": status,
+        "legacy_status": "TRANSCRIBED_REVIEW" if needs_review else "TRANSCRIBED",
+        "language": language,
+        "language_probability": round(language_probability, 4),
+        "segments": packed,
+        "unmapped_words": unmapped_words,
+        "transcript": "\n".join(transcript_parts),
+        "needs_review": needs_review,
+        "review_reasons": [
+            reason for reason, active in (
+                ("UNCERTAIN_VAD_INTERVAL", has_uncertain),
+                ("INVALID_WORD_TIMESTAMPS", has_invalid_word_timestamps),
+                ("CAPTURE_TIME_CONFLICT", has_capture_time_conflict),
+                ("NO_ASR_TEXT", not transcript_parts),
+                ("LOW_LANGUAGE_CONFIDENCE", language_probability < 0.75),
+                ("WEAK_ASR_SEGMENT", bool(weak_segments)),
+            ) if active
+        ],
+        "transcription_mode": "independent_vad_source_crops",
+        "processing_seconds": round(time.time() - started, 2),
+    })
     atomic_json(out_json, result)
     if packed:
-        lines = [f"[{s['start']:09.3f} --> {s['end']:09.3f}] {s['text']}" for s in packed]
-        out_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        lines = [
+            f"[{item['start']:09.3f} --> {item['end']:09.3f}] {item['text']}"
+            for item in packed if item["text"]
+        ]
+        out_txt.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     else:
-        out_txt.write_text("[NO_SPEECH: no speech segments detected]\n", encoding="utf-8")
-    logger.info("%s %s lang=%s/%.3f segments=%d gain=%.1fdB elapsed=%.1fs",
-                result["status"], row["file"], info.language, info.language_probability,
-                len(packed), gain_db, result["processing_seconds"])
-    return {"file": row["file"], "status": result["status"], "segments": len(packed),
-            "duration_s": row.get("duration_s"), "language": info.language,
-            "gain_db": gain_db, "needs_review": result.get("needs_review", False),
-            "processing_seconds": result.get("processing_seconds", 0)}
+        out_txt.write_text("[REVIEW_REQUIRED: VAD detected candidate audio but ASR returned no text]\n", encoding="utf-8")
+    logger.info(
+        "%s %s lang=%s/%.3f segments=%d windows=%d elapsed=%.1fs",
+        status, row["file"], language, language_probability, len(packed),
+        len(asr_windows), result["processing_seconds"],
+    )
+    return {
+        "file": row["file"], "status": status, "segments": len(packed),
+        "duration_s": result["source_duration_s"], "language": language,
+        "needs_review": needs_review, "processing_seconds": result["processing_seconds"],
+    }
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -221,7 +328,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--only-quiet", action="store_true")
     ap.add_argument("--only-no-speech", action="store_true")
-    ap.add_argument("--fallback-no-vad", action="store_true")
+    ap.add_argument("--vad-model", default=str(ROOT / "models" / "silero_vad_v6.onnx"))
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()
 
@@ -240,19 +347,20 @@ def main():
         selected = []
         for r in rows:
             prior = ROOT / "transcripts" / "raw" / f"{Path(r['file']).stem}.json"
-            if prior.exists() and json.loads(prior.read_text(encoding="utf-8")).get("status") == "NO_SPEECH":
+            if prior.exists() and json.loads(prior.read_text(encoding="utf-8")).get("status") in {"NO_SPEECH", "VAD_NO_SPEECH"}:
                 selected.append(r)
         rows = selected
     if args.limit:
         rows = rows[:args.limit]
 
     logger.info("START files=%d model=%s device=%s compute=%s", len(rows), args.model, args.device, args.compute_type)
+    vad_detector = SileroOnnxVAD(args.vad_model)
     model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type,
                          download_root=str(ROOT / "models"), cpu_threads=8, num_workers=1)
     summary = []
     for i, row in enumerate(rows, 1):
         try:
-            item = transcribe_one(model, row, args, logger)
+            item = transcribe_one(model, row, args, logger, vad_detector=vad_detector)
         except Exception as e:
             item = {"file": row["file"], "status": "ERROR", "error": f"{type(e).__name__}: {e}"}
             logger.exception("ERROR %s", row["file"])
