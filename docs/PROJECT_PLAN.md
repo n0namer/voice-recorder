@@ -588,3 +588,71 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 [executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
 
 [executed on device: DESKTOP-49VP0KH (1479dee2-711a-4c51-80aa-28618c229a17)]
+
+## 15. Independent VAD before ASR — active implementation (2026-12-02)
+
+- Source of truth: docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md.
+- WDA reconciliation found existing operational scripts in C:\StargradVoiceData: asr_batch.py, asr_finalize.py, and silence_scan_non_asr_text.py. The latter is a post-ASR diagnostic, not a pre-ASR VAD gate.
+- Canonical repo runner: processing/run_asr.py. It currently uses faster-whisper internal VAD and has a whole-file no-VAD fallback path; this must be replaced by an independent pre-ASR VAD gate.
+- Runtime has onnxruntime, numpy, faster-whisper 1.2.1, and its Silero ONNX asset; standalone VAD will load a copied asset from C:\StargradVoiceData\models\silero_vad_v6.onnx without importing faster-whisper.
+- Baseline processing suite on WDA: 18/18 PASS at commit df972e543024d70aecb6406f1e1791e6add3839f.
+- Status: implementation in progress; no production DB changes and no original audio modifications.
+- CrewSync sync: blocked because no CrewSync tool/connector or task endpoint is available in this session. Do not report tasks synced there until authoritative readback exists.
+
+
+- 2026-12-02 VAD/ASR implementation evidence and cross-machine data reconciliation: see docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md (Execution evidence section).
+- M4A metadata fallback: validated on five WDA files; derive start from embedded creation_time minus source duration (1 s uncertainty), and cross-check rather than override explicit filename UTC.
+
+- Draft PR #3: https://github.com/n0namer/voice-recorder/pull/3 (37/37 processing tests, WDA smoke verified; QA/full batch pending).
+
+- Operational execution update 2026-12-02 17:16 +03:00: Drive folder contains 313 M4A; existing VP49 sync is downloading the 129 missing items after stale-lock recovery. Latest WDA pilot seq171–180: 6 VAD_NO_SPEECH, 4 REVIEW_REQUIRED, 0 accepted transcripts. Full evidence and next steps: docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md.
+
+- DriveSync repair 2026-12-02 17:20: fixed PowerShell native-stderr handling so Google Drive 403 quota errors reach the retry loop; RED→GREEN repro test and parser check passed. Increased inter-file delay to 5s for future runs. Current PID 7240 was already running the old script; retry missing IDs with the repaired version after it exits. Evidence in the dated plan.
+
+- Operational update 2026-12-02 17:50 +03:00: WDA batch seq128–169 fully processed with independent VAD→ASR: 42/42, 39 REVIEW_REQUIRED, 3 VAD_NO_SPEECH, 0 errors; 37/37 processing tests pass; source SHA/timeline audit 0 failures. Human-readable report: C:\StargradVoiceData\reports\transcript_seq128_169_review.md. WDA-native DriveSync script/launcher are prepared; task registered disabled pending correct OAuth identity (stargradcamera@gmail.com) and expected Drive folder readback. Full Drive ingestion on WDA is not yet complete. See dated execution evidence in the VAD plan.
+
+- Operational correction 2026-12-02 18:06 +03:00: WDA now uses the correct Stargrad Camera Google account; authenticated Drive folder readback reports 323 M4A. WDA DriveSync task is enabled/running every 5 minutes; VP49 DriveSync is disabled. Initial WDA listing hit Google API project rateLimitExceeded and is retrying with backoff; full download is not yet verified.
+
+
+- WDA recovery checkpoint 2026-12-02 18:48 +03: refreshed remote device ID, recovered WDA DriveSync, repaired localized stale-lock handling (scheduled-task exit 0), 330 Drive M4A target; ingestion and full-archive ASR/report watchers are running. At checkpoint: 248 Incoming / 204 manifest, 214-file ASR pass complete (183 SHA-matched skips, 24 REVIEW_REQUIRED, 7 VAD_NO_SPEECH, 0 errors), 37/37 tests pass. Full archive acceptance is still pending; see the dated VAD plan for evidence and watcher paths.
+
+
+- 2026-12-02 18:55 +03 blocker update: WDA gdrive auth token is absent; sync stopped at 266 Incoming / 222 manifest / 0 partials. WDA Chrome is waiting on the Google Antigravity OAuth warning for stargradcamera@gmail.com; user approval is required. No consent was clicked by the agent. Recurring DriveSync is enabled and will resume after OAuth restoration; final ASR/report watchers remain waiting. See dated VAD plan for evidence.
+
+
+- 2026-12-02 19:05 +03: OAuth restored and WDA DriveSync re-enabled/running against a refreshed 335-file Drive listing. 266-file ASR pass and integrity audit complete (266/266 outputs, zero hash/bounds/JSON failures; 103 machine-review items). Full current archive is still downloading; final ASR/report watchers will run after the sync snapshot is local. See dated VAD plan for exact counts and paths.
+
+
+- 2026-12-02 19:13 +03: fixed ASR language aggregation to avoid first uncertain crop dominating file language; duration-weighted clean-speech windows now determine language. Added two tests; processing suite 39/39 PASS. DriveSync still running (319 Incoming / 275 manifest / 0 partials); final archive run pending.
+
+
+- **2026-12-02 19:25 +03 — full WDA Drive/ASR archive:** 339/339 M4A reconciled to 339 manifest rows and 339 per-file JSON outputs. Final integrity audit has zero missing outputs, SHA mismatches, manifest mismatches, size mismatches, segment-bound errors, invalid JSON, duplicate Drive IDs, or partial files. Status: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 170 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH; 170 items require manual review. Reports: `C:\StargradVoiceData\reports\transcript_all_review.md`, `transcript_review_queue.csv`, `transcript_all_summary.json`, `asr_integrity_audit_final.json`. WDA tests 39/39 processing + 22/22 source regression PASS. WDA DriveSync and lock-protected incremental ASR scheduled tasks are enabled every 5 minutes, both last result 0; Google auth is `stargradcamera@gmail.com`. Android Gradle fresh test task on VP49 remains blocked by test-class discovery `ClassNotFoundException`; do not count stale UP-TO-DATE results as fresh acceptance. Details/evidence: `docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md`.
+
+
+- **2026-12-02 19:31 +03 — final incremental reconciliation:** DriveSync fetched one more recording after the 339-file snapshot. Final state: 340/340 M4A, 340 manifest rows, 340 JSON outputs; final integrity audit has zero missing outputs, source/manifest SHA mismatches, manifest omissions, size mismatches, segment-bound errors, invalid JSON, missing local files, duplicate Drive IDs or partials. Status: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 171 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH; 171 require human review. WDA processing 39/39 + source tests 22/22 PASS; VP49 Android Gradle unit tests freshly rerun 42/42 PASS using temporary ASCII drive aliases to avoid Cyrillic path classpath errors. WDA recurring DriveSync and lock-protected incremental ASR tasks are enabled every 5 minutes and return LastTaskResult 0. Reports and detailed receipts are in the dated VAD/ASR plan.
+
+
+## 15.1. Independent VAD / ASR - final runtime and benchmark update (2026-12-02 20:05 +03)
+
+- The active WDA pipeline is independent Silero ONNX VAD -> faster-whisper 1.2.1 / CTranslate2 4.9.1 on RTX 3060 CUDA int8_float16 -> source-relative offset restoration and UTC mapping. One WhisperModel is loaded per runner invocation, not once per file. Live CUDA telemetry confirmed GPU use (100% utilization, 1.3-2.6 GB VRAM, up to 76 W).
+- WhisperX/PyTorch are not installed in the active environment. They were not added: the benchmark did not show a justified need for a second ASR stack; diarization/forced alignment can be evaluated separately later.
+- Historical 40-file mixed-language benchmark: docs/reports/2026-12-02-asr-gpu-benchmark.md. At that time auto-language was retained and forced Russian rejected for the mixed-language sample. The later explicit Russian-first workload decision in section 15.2 supersedes that language choice; timestamp and source-boundary integrity requirements remain unchanged.
+- Retired legacy WDA utilities (asr_batch.py, asr_finalize.py, silence_scan_non_asr_text.py) were archived unchanged under C:\StargradVoiceData\legacy-retired-20261202 after verifying they are not called by active scheduled tasks. This removes the old hard-coded +03:00 finalizer from the active path.
+- Fresh verification: processing unittest 39/39 PASS; source regression unittest 22/22 PASS; git diff --check PASS. WDA final readback after the 20:03 scheduled incremental pass: 346/346 outputs and zero integrity failures; 177 items remain in machine-review queue and no human verification is claimed.
+- Remaining acceptance boundary: transcripts remain machine hypotheses; 177 files in the latest completed review queue and no human verification is claimed.
+
+## 15.2. Russian-first ASR and timestamped batch rollout (2026-12-02 20:59 +03)
+
+- Accepted language policy: force language=ru for the current Stargrad Voice workload; auto language is not used. The user clarified that the latest capture-date recordings are their own and the restaurant workload is overwhelmingly Russian. The earlier mixed-language 40-file benchmark remains historical evidence and does not override this explicit workload decision.
+- Capture priority: newest source capture timestamp first, parsed from recording filename dt/tm/UTC fields. Do not use Windows file creation time, Drive modified time, or download order.
+- Production runtime: independent Silero VAD v6 ONNX on CPU -> faster-whisper large-v3-turbo on WDA RTX 3060 CUDA int8_float16 -> BatchedInferencePipeline batch size 16 -> word timestamps ON -> source-relative/UTC mapping. One WhisperModel per invocation. WhisperX/PyTorch remain uninstalled.
+- Benchmark: same 10 newest 2026-12-02 recordings; batch 8 ASR sum 4.977 s, batch 16 4.345 s (~12.7% faster), transcript token sequences identical 10/10. One raw zero-duration word on seq341 was quarantined by the production smoke test in unmapped_words; no invalid mapped interval was emitted and the file remained REVIEW_REQUIRED.
+- Current inventory: 357 incoming M4A, 357 manifest rows, zero inventory errors; 136 files have source capture date 2026-12-02. Thirty-four unparseable legacy filenames are older 2026-11-30 items and were excluded rather than guessed from filesystem timestamps.
+- Reprocessing: 133 current-day files with existing hypotheses were force-reprocessed newest-first using Russian, batch 16, timestamps ON; all 133 previous JSON/TXT hypotheses were archived. Three later-arriving files (seq351-353) were then processed by the scheduled incremental runner with the same configuration. Final current-day total: 136 files - 116 REVIEW_REQUIRED, 20 VAD_NO_SPEECH. Across these outputs, 137 raw word timestamps and 38 segments were quarantined; zero invalid mapped segment/word bounds, zero source SHA mismatches, and zero manifest mismatches.
+- Full archive acceptance: 357/357 M4A, 357/357 manifest rows, 357/357 JSON outputs. Zero missing outputs, SHA/manifest/size mismatches, bad segment bounds, invalid JSON, missing local files, duplicate Drive IDs, or partial files. Overall status counts: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 188 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH; review queue 188.
+- Incremental automation readback: StargradVoice-DriveSync and StargradVoice-ASR are both Enabled and Ready; both LastTaskResult=0; no Drive/ASR locks remain. asr_batch_summary.json confirms language=ru, batch_size=16, newest_first=true; 354 existing outputs were SHA-matched/skipped and three new recordings were processed.
+- Verification: processing unittest 44/44 PASS; py_compile PASS; git diff --check PASS. No human transcript acceptance is claimed; all review cases remain machine hypotheses.
+- Commands/evidence: C:\StargradVoiceData\run_today_ru_batched_20261202.py; C:\StargradVoiceData\build_all_transcript_report.py; C:\StargradVoiceData\audit_all_asr_integrity.py; C:\StargradVoiceData\audit_russian_batch_integrity_20261202.py; reports transcript_all_review.md, transcript_review_queue.csv, transcript_all_summary.json, asr_integrity_audit_final.json, russian_batch_integrity_audit_2026-12-02.json, and ru_batch_timestamps_benchmark_2026-12-02.json.
+- Design/spec/plan: docs/superpowers/specs/2026-12-02-russian-first-batched-asr-design.md, docs/superpowers/plans/2026-12-02-russian-first-batched-asr.md, docs/reports/2026-12-02-russian-batch-timestamp-benchmark.md.
+
+[executed on device: WDA-8CC9492GHJ (c573aa1c-8121-4c19-af56-d462ca151701)]
