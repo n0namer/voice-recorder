@@ -39,8 +39,18 @@ class FakeAsrModel:
         return iter([segment]), info
 
 
+class FakeBatchPipeline:
+    def __init__(self, segments):
+        self.segments = segments
+
+    def transcribe(self, audio, **kwargs):
+        return iter(self.segments), SimpleNamespace(
+            language="ru", language_probability=0.98
+        )
+
+
 class RunAsrVadTests(unittest.TestCase):
-    def run_in_temp_root(self, model, intervals, duration_s=30):
+    def run_in_temp_root(self, model, intervals, duration_s=30, batch_pipeline=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -65,6 +75,7 @@ class RunAsrVadTests(unittest.TestCase):
             result = run_asr.transcribe_one(
                 model, row, args, logging.getLogger("test_run_asr_vad"),
                 vad_detector=FakeVad(intervals),
+                batch_pipeline=batch_pipeline,
             )
             output = json.loads((root / "transcripts" / "raw" / (Path(FILENAME).stem + ".json")).read_text(encoding="utf-8"))
         return result, output
@@ -145,25 +156,103 @@ class RunAsrVadTests(unittest.TestCase):
         self.assertEqual(output["unmapped_words"][0]["word"], " привет")
 
 
-    def test_zero_duration_word_uses_forced_alignment_when_available(self):
-        model = FakeAsrModel(word_start=0.2, word_end=0.2)
+    def test_segment_quality_gate_detects_zero_duration_and_repetition(self):
+        zero = SimpleNamespace(start=0.1, end=0.5, words=[
+            SimpleNamespace(start=0.2, end=0.2, word=" привет")
+        ])
+        repeated = SimpleNamespace(start=0.0, end=1.0, words=[
+            SimpleNamespace(start=i * 0.1, end=i * 0.1 + 0.05, word=" WBD,")
+            for i in range(8)
+        ])
+        healthy = SimpleNamespace(start=0.0, end=1.0, words=[
+            SimpleNamespace(start=i * 0.1, end=i * 0.1 + 0.05, word=f" word{i}")
+            for i in range(8)
+        ])
+        self.assertEqual(run_asr.segment_requires_retry(zero), "INVALID_WORD_INTERVAL")
+        self.assertEqual(run_asr.segment_requires_retry(repeated), "REPETITION_LOOP")
+        self.assertIsNone(run_asr.segment_requires_retry(healthy))
+
+    def test_retry_vad_window_retranscribes_original_audio_crop(self):
+        model = FakeAsrModel()
+        audio = np.zeros(30 * 16000, dtype=np.float32)
+        window = {"start_ms": 5_000, "end_ms": 6_000}
+        entries, info, diagnostics = run_asr.retry_vad_window(model, audio, window, "ru")
+        self.assertEqual(len(model.calls), 1)
+        self.assertEqual(diagnostics["quality"], "PASS")
+        self.assertEqual(len(model.calls[0][0]), 16_000)
+        self.assertTrue(model.calls[0][1]["word_timestamps"])
+        self.assertEqual(entries[0][1], 5_000)
+        self.assertEqual(info.language, "ru")
+
+    def test_retry_uses_second_decode_strategy_when_first_still_repeats(self):
+        class SequenceModel:
+            def __init__(self):
+                self.calls = []
+            def transcribe(self, audio, **kwargs):
+                self.calls.append(kwargs)
+                if len(self.calls) == 1:
+                    words = [
+                        SimpleNamespace(
+                            start=0.1 + i * 0.01, end=0.105 + i * 0.01,
+                            word=" WBD,", probability=0.9,
+                        )
+                        for i in range(8)
+                    ]
+                else:
+                    words = [
+                        SimpleNamespace(
+                            start=0.1 + i * 0.05, end=0.14 + i * 0.05,
+                            word=f" word{i}", probability=0.9,
+                        )
+                        for i in range(8)
+                    ]
+                segment = SimpleNamespace(
+                    start=0.05, end=0.7, text="retry hypothesis",
+                    avg_logprob=-0.2, no_speech_prob=0.01,
+                    compression_ratio=1.1, words=words,
+                )
+                return iter([segment]), SimpleNamespace(
+                    language="ru", language_probability=0.98
+                )
+
+        model = SequenceModel()
+        audio = np.zeros(2 * 16000, dtype=np.float32)
+        entries, _, diagnostics = run_asr.retry_vad_window(
+            model, audio, {"start_ms": 0, "end_ms": 2000}, "ru"
+        )
+        self.assertEqual(len(model.calls), 2)
+        self.assertEqual(model.calls[1]["no_repeat_ngram_size"], 3)
+        self.assertEqual(model.calls[1]["repetition_penalty"], 1.2)
+        self.assertEqual(diagnostics, {"attempts": 2, "quality": "PASS", "issue": None})
+        self.assertEqual(len(entries), 1)
+
+    def test_batch_repetition_loop_triggers_single_window_retry_and_is_replaced(self):
+        model = FakeAsrModel()
+        repeated_words = [
+            SimpleNamespace(
+                start=5.2 + i * 0.01, end=5.205 + i * 0.01,
+                word=" WBD,", probability=0.99,
+            )
+            for i in range(8)
+        ]
+        batch_segment = SimpleNamespace(
+            start=5.1, end=5.8, text=" WBD, " * 8,
+            avg_logprob=-0.1, no_speech_prob=0.01, compression_ratio=4.0,
+            words=repeated_words,
+        )
         intervals = [{
             "kind": "SPEECH", "start_ms": 5_000, "end_ms": 6_000,
             "mean_speech_probability": 0.9, "peak_rms_dbfs": -35.0,
         }]
-        aligned = [{
-            "word": " тест",
-            "source_start_ms": 4_800,
-            "source_end_ms": 4_900,
-            "probability": 0.95,
-        }]
-        with patch.object(run_asr, "forced_align_segment_words", return_value=aligned):
-            result, output = self.run_in_temp_root(model, intervals)
+        result, output = self.run_in_temp_root(
+            model, intervals, batch_pipeline=FakeBatchPipeline([batch_segment])
+        )
+        self.assertEqual(len(model.calls), 1)
+        self.assertEqual(output["retried_vad_windows"][0]["quality"], "PASS")
+        self.assertEqual(output["retried_vad_windows"][0]["attempts"], 1)
+        self.assertEqual(output["segments"][0]["text"].strip(), "привет")
+        self.assertEqual(output["segments"][0]["window_retry_quality"], "PASS")
         self.assertEqual(result["status"], "ASR_COMPLETED")
-        self.assertEqual(output["segments"][0]["word_alignment_method"], "FORCED_ALIGNMENT")
-        self.assertEqual(output["segments"][0]["source_start_ms"], 4_800)
-        self.assertEqual(output["segments"][0]["words"][0]["source_start_ms"], 4_800)
-        self.assertEqual(output["unmapped_words"], [])
 
     def test_language_summary_ignores_short_uncertain_first_crop(self):
         observations = [

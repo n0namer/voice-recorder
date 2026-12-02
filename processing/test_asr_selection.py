@@ -59,6 +59,17 @@ class FakeBatchPipeline:
         return iter([segment]), info
 
 
+class FakeRetryModel:
+    def transcribe(self, audio, **kwargs):
+        word = SimpleNamespace(start=0.2, end=0.3, word=" привет", probability=0.98)
+        segment = SimpleNamespace(
+            start=0.1, end=0.5, text=" привет",
+            avg_logprob=-0.2, no_speech_prob=0.01, compression_ratio=1.1,
+            words=[word],
+        )
+        return iter([segment]), SimpleNamespace(language="ru", language_probability=0.99)
+
+
 class RussianBatchInferenceTests(unittest.TestCase):
     def test_forced_russian_batch_keeps_source_timestamps_and_records_settings(self):
         filename = "rec_mid7F4153_dt20261202_tm203027+0300_ms083_utc1796232627_seq00000349.m4a"
@@ -122,17 +133,18 @@ class RussianBatchInferenceTests(unittest.TestCase):
                 return_value=np.zeros(30 * 16_000, dtype=np.float32), create=True,
             ), patch.object(run_asr, "probe_container_creation_time", return_value=None):
                 result = run_asr.transcribe_one(
-                    object(), row, args, logging.getLogger("test_zero_word"),
+                    FakeRetryModel(), row, args, logging.getLogger("test_zero_word"),
                     vad_detector=vad, batch_pipeline=batch,
                 )
                 output = json.loads(
                     (root / "transcripts" / "raw" / (Path(filename).stem + ".json")).read_text(encoding="utf-8")
                 )
 
-        self.assertEqual(result["status"], "REVIEW_REQUIRED")
-        self.assertEqual(len(output["unmapped_words"]), 1)
-        self.assertEqual(output["unmapped_words"][0]["reason"], "NON_POSITIVE_WORD_INTERVAL")
-        self.assertEqual(output["segments"][0]["words"], [])
+        self.assertEqual(result["status"], "ASR_COMPLETED")
+        self.assertEqual(output["unmapped_words"], [])
+        self.assertEqual(output["retried_vad_windows"][0]["quality"], "PASS")
+        self.assertEqual(output["segments"][0]["word_alignment_method"], "ASR_NATIVE")
+        self.assertEqual(output["segments"][0]["words"][0]["source_start_ms"], 9_950)
         self.assertFalse(any(
             word["end"] <= word["start"]
             for segment in output["segments"] for word in segment["words"]

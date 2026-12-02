@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, csv, hashlib, json, logging, os, shutil, subprocess, sys, time, uuid
+import argparse, csv, hashlib, json, logging, math, os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from datetime import datetime, timezone
 from temporal_contract import capture_time_from_filename, source_offsets_from_crop, event_time_from_source_offset, apply_container_creation_time, enrich_vad_interval_times
@@ -82,53 +82,94 @@ def match_vad_window(segment_start_ms, segment_end_ms, asr_windows, tolerance_ms
     return max(candidates)[2] if candidates else None
 
 
-def forced_align_segment_words(model, audio, text, segment_start_ms, segment_end_ms,
-                                source_duration_ms, language):
-    """Force-align a segment's original text to its source-audio crop."""
-    from faster_whisper.tokenizer import Tokenizer
-    from faster_whisper.transcribe import merge_punctuations
 
-    if not text or segment_end_ms <= segment_start_ms:
-        return None
-    pad_ms = 150 if segment_end_ms - segment_start_ms < 29_700 else 0
-    crop_start_ms = max(0, int(segment_start_ms) - pad_ms)
-    crop_end_ms = min(int(source_duration_ms), int(segment_end_ms) + pad_ms)
-    crop = audio[int(crop_start_ms * 16):int(crop_end_ms * 16)]
+def _normalize_asr_token(value):
+    return "".join(ch.casefold() for ch in str(value or "") if ch.isalnum())
+
+
+def segment_requires_retry(segment):
+    """Reject timestamp pathologies and obvious decoder repetition loops."""
+    words = list(getattr(segment, "words", None) or [])
+    if not words:
+        return "MISSING_WORD_TIMESTAMPS"
+    segment_start = getattr(segment, "start", None)
+    segment_end = getattr(segment, "end", None)
+    if (segment_start is None or segment_end is None
+            or not math.isfinite(float(segment_start))
+            or not math.isfinite(float(segment_end))
+            or float(segment_end) <= float(segment_start)):
+        return "INVALID_SEGMENT_INTERVAL"
+    normalized = [_normalize_asr_token(getattr(word, "word", "")) for word in words]
+    for word in words:
+        start = getattr(word, "start", None)
+        end = getattr(word, "end", None)
+        if (start is None or end is None
+                or not math.isfinite(float(start))
+                or not math.isfinite(float(end))
+                or float(end) <= float(start)
+                or float(start) < float(segment_start) - 0.05
+                or float(end) > float(segment_end) + 0.05):
+            return "INVALID_WORD_INTERVAL"
+    run = 1
+    for previous, current in zip(normalized, normalized[1:]):
+        if current and current == previous:
+            run += 1
+            if run >= 6:
+                return "REPETITION_LOOP"
+        else:
+            run = 1
+    meaningful = [token for token in normalized if token]
+    if len(meaningful) >= 12:
+        counts = {}
+        for token in meaningful:
+            counts[token] = counts.get(token, 0) + 1
+        if max(counts.values(), default=0) / len(meaningful) >= 0.4:
+            return "REPETITION_LOOP"
+    return None
+
+
+def retry_vad_window(model, audio, window, language):
+    """Retry a suspect VAD window with bounded decode strategies and validate each result."""
+    start_ms = int(window["start_ms"])
+    end_ms = int(window["end_ms"])
+    crop = audio[int(start_ms * 16):int(end_ms * 16)]
     if crop.size == 0:
-        return None
+        raise ValueError(f"Empty retry crop {start_ms}-{end_ms} ms")
 
-    tokenizer = Tokenizer(
-        model.hf_tokenizer,
-        model.model.is_multilingual,
-        task="transcribe",
-        language=language,
+    strategies = (
+        {"beam_size": 5, "best_of": 5, "temperature": 0.0,
+         "repetition_penalty": 1.05, "no_repeat_ngram_size": 0,
+         "compression_ratio_threshold": 2.4},
+        {"beam_size": 1, "best_of": 1, "temperature": 0.0,
+         "repetition_penalty": 1.2, "no_repeat_ngram_size": 3,
+         "compression_ratio_threshold": 2.0},
     )
-    tokens = [token for token in tokenizer.encode(text) if token < tokenizer.eot]
-    if not tokens:
-        return None
-    features = model.feature_extractor(crop)
-    encoder_output = model.encode(features)
-    aligned = model.find_alignment(
-        tokenizer, [tokens], encoder_output, features.shape[-1] - 1,
-        median_filter_width=1,
-    )[0]
-    merge_punctuations(aligned, '"\'“¿([{-', '"\'.。,，!！?？:：”)]}、')
-
-    result = []
-    for item in aligned:
-        token = item.get("word", "")
-        if not any(char.isalnum() for char in token):
-            continue
-        start_ms = crop_start_ms + int(round(float(item["start"]) * 1000))
-        end_ms = crop_start_ms + int(round(float(item["end"]) * 1000))
-        result.append({
-            "word": token,
-            "source_start_ms": start_ms,
-            "source_end_ms": end_ms,
-            "probability": float(item.get("probability", 0.0)),
-        })
-    return result or None
-
+    last_entries, last_info, last_issue = [], None, "NO_RETRY_RESULT"
+    for attempt, strategy in enumerate(strategies, 1):
+        segments, info = model.transcribe(
+            crop,
+            task="transcribe",
+            language=language,
+            condition_on_previous_text=False,
+            word_timestamps=True,
+            vad_filter=False,
+            **strategy,
+        )
+        current = list(segments)
+        issues = [segment_requires_retry(segment) for segment in current]
+        issues = [issue for issue in issues if issue]
+        last_entries = [(segment, start_ms, None) for segment in current]
+        last_info = info
+        last_issue = ",".join(sorted(set(issues))) if issues else None
+        if current and not last_issue:
+            return last_entries, last_info, {
+                "attempts": attempt, "quality": "PASS", "issue": None,
+            }
+        if not current:
+            last_issue = "RETRY_RETURNED_NO_SEGMENTS"
+    return last_entries, last_info, {
+        "attempts": len(strategies), "quality": "UNRESOLVED", "issue": last_issue,
+    }
 
 def capture_date_from_filename(file_name: str) -> str:
     """Return the source capture date encoded in a supported filename; never use download/FS time."""
@@ -325,6 +366,9 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
     transcript_parts = []
     inference_entries = []
     batch_info = None
+    retried_window_indexes = set()
+    retry_reasons = {}
+    retry_quality = {}
 
     if batch_pipeline is not None:
         clip_timestamps = []
@@ -348,6 +392,7 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
             vad_filter=False,
             clip_timestamps=clip_timestamps,
         )
+        batch_entries_by_window = {index: [] for index in range(1, len(asr_windows) + 1)}
         for segment in segments:
             matched_window_index = match_vad_window(
                 segment.start * 1000, segment.end * 1000, asr_windows
@@ -358,10 +403,64 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
                     "text": segment.text, "reason": "SEGMENT_OUTSIDE_VAD_WINDOW",
                 })
                 continue
-            inference_entries.append((segment, 0, matched_window_index))
+            batch_entries_by_window[matched_window_index].append(
+                (segment, 0, matched_window_index)
+            )
+
+        retry_language_observations = []
+        for window_index, window in enumerate(asr_windows, 1):
+            entries = batch_entries_by_window[window_index]
+            reasons = [segment_requires_retry(entry[0]) for entry in entries]
+            reasons = [reason for reason in reasons if reason]
+            window_start = int(window["start_ms"])
+            window_end = int(window["end_ms"])
+            if any(
+                entry[0].start * 1000 < window_start - 30
+                or entry[0].end * 1000 > window_end + 30
+                for entry in entries
+            ):
+                reasons.append("SEGMENT_CROSSES_VAD_WINDOW")
+            if not entries:
+                reasons.append("BATCH_RETURNED_NO_SEGMENTS")
+            if reasons:
+                retry_reason = ",".join(sorted(set(reasons)))
+                logger.warning(
+                    "BATCH_WINDOW_RETRY file=%s window=%d reason=%s",
+                    row["file"], window_index, retry_reason,
+                )
+                try:
+                    retried_entries, retry_info, retry_diagnostics = retry_vad_window(
+                        model, audio, window, inference_language
+                    )
+                except Exception:
+                    logger.exception(
+                        "BATCH_WINDOW_RETRY_FAILED file=%s window=%d",
+                        row["file"], window_index,
+                    )
+                    inference_entries.extend(entries)
+                    retry_reasons[window_index] = retry_reason + ";RETRY_FAILED"
+                    retry_quality[window_index] = {
+                        "attempts": 0, "quality": "FAILED", "issue": "EXCEPTION",
+                    }
+                    continue
+                if retried_entries:
+                    inference_entries.extend(
+                        (segment, crop_start_ms, window_index)
+                        for segment, crop_start_ms, _ in retried_entries
+                    )
+                else:
+                    # A failed retry must not erase the original batch hypothesis.
+                    inference_entries.extend(entries)
+                retried_window_indexes.add(window_index)
+                retry_reasons[window_index] = retry_reason
+                retry_quality[window_index] = retry_diagnostics
+                retry_language_observations.append((retry_info, window))
+            else:
+                inference_entries.extend(entries)
         language_observations = [
             (batch_info, asr_windows[0])
         ] if batch_info is not None else []
+        language_observations.extend(retry_language_observations)
     else:
         for window_index, window in enumerate(asr_windows, 1):
             crop_start_ms = int(window["start_ms"])
@@ -454,61 +553,7 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
         word_alignment_method = "ASR_NATIVE"
         words = native_words
         if native_unmapped or not segment.words:
-            try:
-                aligned_words = forced_align_segment_words(
-                    model, audio, text, segment_start_ms, segment_end_ms,
-                    source_duration_ms, inference_language,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "FORCED_ALIGNMENT_FAILED file=%s window=%s segment=%.3f-%.3f error=%s",
-                    row["file"], window_index, segment_start_ms / 1000.0,
-                    segment_end_ms / 1000.0, exc,
-                )
-                aligned_words = None
-            if aligned_words:
-                words = []
-                word_alignment_method = "FORCED_ALIGNMENT"
-                for aligned_word in aligned_words:
-                    word_start_ms = aligned_word["source_start_ms"]
-                    word_end_ms = aligned_word["source_end_ms"]
-                    if (word_end_ms <= word_start_ms or word_start_ms < 0
-                            or word_end_ms > source_duration_ms):
-                        unmapped_words.append({
-                            "word": aligned_word["word"],
-                            "raw_start_s": word_start_ms / 1000.0,
-                            "raw_end_s": word_end_ms / 1000.0,
-                            "vad_window_index": window_index,
-                            "reason": "ZERO_DURATION_AFTER_FORCED_ALIGNMENT",
-                        })
-                        continue
-                    words.append({
-                        "start": round(word_start_ms / 1000.0, 3),
-                        "end": round(word_end_ms / 1000.0, 3),
-                        "source_offset_ms": word_start_ms,
-                        "source_start_ms": word_start_ms,
-                        "source_end_ms": word_end_ms,
-                        "event_time_utc": event_time_from_source_offset(
-                            capture_time.get("recording_started_at_utc"), word_start_ms
-                        ),
-                        "event_end_utc": event_time_from_source_offset(
-                            capture_time.get("recording_started_at_utc"), word_end_ms
-                        ),
-                        "word": aligned_word["word"],
-                        "token_raw": aligned_word["word"],
-                        "probability": round(float(aligned_word["probability"]), 4),
-                        "alignment_method": "FORCED_ALIGNMENT",
-                    })
-            else:
-                unmapped_words.extend(native_unmapped)
-
-        if word_alignment_method == "FORCED_ALIGNMENT" and words:
-            segment_start_ms = min(
-                segment_start_ms, min(word["source_start_ms"] for word in words)
-            )
-            segment_end_ms = max(
-                segment_end_ms, max(word["source_end_ms"] for word in words)
-            )
+            unmapped_words.extend(native_unmapped)
 
         item = {
             "start": round(segment_start_ms / 1000.0, 3),
@@ -529,6 +574,10 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
             "compression_ratio": round(float(segment.compression_ratio), 4),
             "words": words,
             "word_alignment_method": word_alignment_method,
+            "window_retry_reason": retry_reasons.get(window_index),
+            "window_retry_quality": retry_quality.get(window_index, {}).get("quality"),
+            "window_retry_attempts": retry_quality.get(window_index, {}).get("attempts"),
+            "window_retry_issue": retry_quality.get(window_index, {}).get("issue"),
             "vad_window_kind": window["kind"],
             "vad_window_index": window_index,
         }
@@ -555,11 +604,15 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
     ]
     has_uncertain = any(window["contains_uncertain"] for window in asr_windows)
     has_invalid_word_timestamps = bool(unmapped_words or unmapped_segments)
+    has_retry_quality_failures = any(
+        item.get("quality") != "PASS" for item in retry_quality.values()
+    )
     has_capture_time_conflict = bool(capture_time.get("capture_time_conflict"))
     has_low_language_confidence = language_mode == "auto" and language_probability < 0.75
     needs_review = (
         has_uncertain
         or has_invalid_word_timestamps
+        or has_retry_quality_failures
         or has_capture_time_conflict
         or not transcript_parts
         or has_low_language_confidence
@@ -577,6 +630,14 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
         "segments": packed,
         "unmapped_words": unmapped_words,
         "unmapped_segments": unmapped_segments,
+        "retried_vad_windows": [
+            {
+                "window_index": index,
+                "reason": retry_reasons[index],
+                **retry_quality.get(index, {}),
+            }
+            for index in sorted(retried_window_indexes)
+        ],
         "transcript": "\n".join(transcript_parts),
         "needs_review": needs_review,
         "review_reasons": [
