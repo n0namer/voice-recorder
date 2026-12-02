@@ -606,3 +606,5 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 - Draft PR #3: https://github.com/n0namer/voice-recorder/pull/3 (37/37 processing tests, WDA smoke verified; QA/full batch pending).
 
 - Operational execution update 2026-12-02 17:16 +03:00: Drive folder contains 313 M4A; existing VP49 sync is downloading the 129 missing items after stale-lock recovery. Latest WDA pilot seq171–180: 6 VAD_NO_SPEECH, 4 REVIEW_REQUIRED, 0 accepted transcripts. Full evidence and next steps: docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md.
+
+- DriveSync repair 2026-12-02 17:20: fixed PowerShell native-stderr handling so Google Drive 403 quota errors reach the retry loop; RED→GREEN repro test and parser check passed. Increased inter-file delay to 5s for future runs. Current PID 7240 was already running the old script; retry missing IDs with the repaired version after it exits. Evidence in the dated plan.

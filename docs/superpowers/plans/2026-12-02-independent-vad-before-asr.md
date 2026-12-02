@@ -128,3 +128,12 @@
 3. Transfer latest new M4A batch to WDA with user-approved private transfer; verify hashes before processing.
 4. Run independent VAD → ASR → source-offset/UTC mapping; publish only verified text, preserve REVIEW_REQUIRED and VAD_NO_SPEECH separately.
 5. Update this plan and PR with run evidence; obtain independent QA before accepting the branch.
+
+
+### DriveSync root-cause repair — 2026-12-02 17:20 +03:00
+- Reproduced the 403 retry bypass: with PowerShell ErrorActionPreference=Stop, stderr from the native gdrive.cmd command becomes a terminating ErrorRecord before the retry loop can inspect it. The existing retry branch therefore logged ERROR directly and never logged RETRY.
+- RED test: test_native_stderr_retry.ps1 -Mode current failed as expected (captured=False; exit code unavailable; quota text present).
+- Patched the existing VP49 Sync-StargradVoice.ps1: temporarily set ErrorActionPreference=Continue only around the native gdrive download call, capture LASTEXITCODE immediately, restore the previous preference, and only accept exit 0 when the .part file exists.
+- GREEN test: test_native_stderr_retry.ps1 -Mode fixed passed (captured=True, exit=1, quotaMatch=True); PowerShell parser reported no syntax errors.
+- Increased the inter-file delay from 1500 ms to 5000 ms to reduce Google Drive per-minute quota pressure. Backups retained beside the script.
+- The current download process PID 7240 started before this patch and continues with the old in-memory script. The next scheduled/manual invocation will use the repaired script; failed IDs must be retried and checked in the manifest.
