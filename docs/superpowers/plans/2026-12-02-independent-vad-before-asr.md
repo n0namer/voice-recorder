@@ -96,3 +96,35 @@
 - Draft PR: https://github.com/n0namer/voice-recorder/pull/3
 - Base: integration/stargrad-voice-20261201
 - GitHub Issues are disabled (API 410); this plan + draft PR are the repository task record.
+
+
+## Operational execution update — 2026-12-02 17:16 +03:00
+
+### Source of truth and ingestion
+- WDA C:\StargradVoiceData\incoming was stale at 131 M4A, last capture sequence 126.
+- VP49 C:\Stargrad-Voice-Data\Incoming held 184 M4A through sequence 180.
+- Recovered the existing VP49 StargradVoice-DriveSync by confirming the zero-byte sync.lock from 13:44 was not held, stopping only the stuck scheduled-task instance, and removing the stale lock.
+- Re-ran the existing Sync-StargradVoice.ps1 -Once. It read 313 Drive audio items (not 184) and began downloading the 129 not in the prior manifest. No second downloader/task was created.
+- Google Drive returned rate-limit 403 quota errors for sequences 189 and 190 after initial downloads; subsequent sequences 191–194 downloaded successfully. The running job and manifest must be reconciled after completion; failed IDs require retry after quota reset/backoff.
+- Scheduled task remains enabled; do not treat it as healthy until a fresh successful run and log readback are confirmed.
+
+### WDA pilot on newest previously missing batch
+- Transferred sequences 171–180 from VP49 to WDA through a one-time Tailscale-bound authenticated HTTP receiver. ZIP SHA-256 verified: D2CE85A2A199C41BC05578FAB2A0E82FB1FE87E414C056E77D35DCDAA399A776; 10 files extracted without overwriting existing originals.
+- Ran the new independent VAD → ASR pipeline on all 10 with cached multilingual large-v3-turbo, CUDA int8_float16.
+- Result: 6 VAD_NO_SPEECH (VAD classified source as NOISE after the initial 128 ms DIGITAL_SILENCE); 4 REVIEW_REQUIRED with only 1-second uncertain windows and low-confidence apparent hallucinations (You; For more information, visit www.fema.gov). No ASR_COMPLETED in this ten-file pilot.
+- Explicit device UTC from filenames mapped correctly; all source files remain unchanged.
+- The 10 files' mean levels were -61.7 to -65.0 dBFS, peaks -26.0 to -49.6 dBFS. These are not digital-silence files; they are noise-dominant and need careful review rather than being presented as valid conversation text.
+
+### Pending
+- The VP49 download job is still running; reconcile all 313 Drive items against manifest and local SHA before declaring ingestion complete.
+- Sequences 127–169 (42 files; sequences 127 and 170 are absent from VP49's downloaded folder) were archived for transfer to WDA. A 95 MB upload was stopped by the client safety review and is awaiting explicit user approval; do not retry or bypass that approval.
+- A temporary authenticated receiver on WDA is running only to receive that reviewed transfer; stop it and remove its script after transfer or if the user cancels.
+- Transfer the newest newly-downloaded files to WDA only after the current review-gated transfer is resolved; run VAD first, then ASR only for speech/uncertain windows.
+- CrewSync synchronization is still blocked: no CrewSync tool, endpoint, or task identifiers are exposed in this session. Keep the repository plan as the current evidence record; do not invent CrewSync tasks.
+
+### Next execution order
+1. Let the existing VP49 download finish; collect its final log, manifest count/statuses, and Drive list count.
+2. Retry quota-failed IDs with backoff and verify the resulting local SHA/size.
+3. Transfer latest new M4A batch to WDA with user-approved private transfer; verify hashes before processing.
+4. Run independent VAD → ASR → source-offset/UTC mapping; publish only verified text, preserve REVIEW_REQUIRED and VAD_NO_SPEECH separately.
+5. Update this plan and PR with run evidence; obtain independent QA before accepting the branch.

@@ -604,3 +604,5 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 - M4A metadata fallback: validated on five WDA files; derive start from embedded creation_time minus source duration (1 s uncertainty), and cross-check rather than override explicit filename UTC.
 
 - Draft PR #3: https://github.com/n0namer/voice-recorder/pull/3 (37/37 processing tests, WDA smoke verified; QA/full batch pending).
+
+- Operational execution update 2026-12-02 17:16 +03:00: Drive folder contains 313 M4A; existing VP49 sync is downloading the 129 missing items after stale-lock recovery. Latest WDA pilot seq171–180: 6 VAD_NO_SPEECH, 4 REVIEW_REQUIRED, 0 accepted transcripts. Full evidence and next steps: docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md.
