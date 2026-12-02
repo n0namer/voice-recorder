@@ -69,6 +69,15 @@ class RunAsrVadTests(unittest.TestCase):
             output = json.loads((root / "transcripts" / "raw" / (Path(FILENAME).stem + ".json")).read_text(encoding="utf-8"))
         return result, output
 
+    def test_batch_segment_matching_uses_maximum_vad_overlap(self):
+        windows = [
+            {"start_ms": 1000, "end_ms": 2000},
+            {"start_ms": 3000, "end_ms": 4000},
+        ]
+        self.assertEqual(run_asr.match_vad_window(900, 2100, windows), 1)
+        self.assertEqual(run_asr.match_vad_window(1800, 3300, windows), 2)
+        self.assertIsNone(run_asr.match_vad_window(0, 500, windows))
+
     def test_vad_no_speech_never_calls_asr_and_keeps_full_timeline(self):
         model = FakeAsrModel()
         intervals = [{
@@ -135,6 +144,26 @@ class RunAsrVadTests(unittest.TestCase):
         self.assertIn("INVALID_WORD_TIMESTAMPS", output["review_reasons"])
         self.assertEqual(output["unmapped_words"][0]["word"], " привет")
 
+
+    def test_zero_duration_word_uses_forced_alignment_when_available(self):
+        model = FakeAsrModel(word_start=0.2, word_end=0.2)
+        intervals = [{
+            "kind": "SPEECH", "start_ms": 5_000, "end_ms": 6_000,
+            "mean_speech_probability": 0.9, "peak_rms_dbfs": -35.0,
+        }]
+        aligned = [{
+            "word": " тест",
+            "source_start_ms": 4_800,
+            "source_end_ms": 4_900,
+            "probability": 0.95,
+        }]
+        with patch.object(run_asr, "forced_align_segment_words", return_value=aligned):
+            result, output = self.run_in_temp_root(model, intervals)
+        self.assertEqual(result["status"], "ASR_COMPLETED")
+        self.assertEqual(output["segments"][0]["word_alignment_method"], "FORCED_ALIGNMENT")
+        self.assertEqual(output["segments"][0]["source_start_ms"], 4_800)
+        self.assertEqual(output["segments"][0]["words"][0]["source_start_ms"], 4_800)
+        self.assertEqual(output["unmapped_words"], [])
 
     def test_language_summary_ignores_short_uncertain_first_crop(self):
         observations = [

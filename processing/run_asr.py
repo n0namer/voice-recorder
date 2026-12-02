@@ -62,6 +62,74 @@ def summarize_language_observations(observations):
     return chosen, round(probability, 4)
 
 
+
+def match_vad_window(segment_start_ms, segment_end_ms, asr_windows, tolerance_ms=30):
+    """Match a batch segment to the VAD window with maximum temporal overlap."""
+    start = float(segment_start_ms)
+    end = float(segment_end_ms)
+    if end <= start:
+        return None
+    candidates = []
+    for index, window in enumerate(asr_windows, 1):
+        ws = int(window["start_ms"])
+        we = int(window["end_ms"])
+        overlap = max(0.0, min(end, we) - max(start, ws))
+        if overlap > 0:
+            center_distance = abs((start + end) / 2 - (ws + we) / 2)
+            candidates.append((overlap, -center_distance, index))
+        elif start >= ws - tolerance_ms and end <= we + tolerance_ms:
+            candidates.append((0.0, -abs((start + end) / 2 - (ws + we) / 2), index))
+    return max(candidates)[2] if candidates else None
+
+
+def forced_align_segment_words(model, audio, text, segment_start_ms, segment_end_ms,
+                                source_duration_ms, language):
+    """Force-align a segment's original text to its source-audio crop."""
+    from faster_whisper.tokenizer import Tokenizer
+    from faster_whisper.transcribe import merge_punctuations
+
+    if not text or segment_end_ms <= segment_start_ms:
+        return None
+    pad_ms = 150 if segment_end_ms - segment_start_ms < 29_700 else 0
+    crop_start_ms = max(0, int(segment_start_ms) - pad_ms)
+    crop_end_ms = min(int(source_duration_ms), int(segment_end_ms) + pad_ms)
+    crop = audio[int(crop_start_ms * 16):int(crop_end_ms * 16)]
+    if crop.size == 0:
+        return None
+
+    tokenizer = Tokenizer(
+        model.hf_tokenizer,
+        model.model.is_multilingual,
+        task="transcribe",
+        language=language,
+    )
+    tokens = [token for token in tokenizer.encode(text) if token < tokenizer.eot]
+    if not tokens:
+        return None
+    features = model.feature_extractor(crop)
+    encoder_output = model.encode(features)
+    aligned = model.find_alignment(
+        tokenizer, [tokens], encoder_output, features.shape[-1] - 1,
+        median_filter_width=1,
+    )[0]
+    merge_punctuations(aligned, '"\'“¿([{-', '"\'.。,，!！?？:：”)]}、')
+
+    result = []
+    for item in aligned:
+        token = item.get("word", "")
+        if not any(char.isalnum() for char in token):
+            continue
+        start_ms = crop_start_ms + int(round(float(item["start"]) * 1000))
+        end_ms = crop_start_ms + int(round(float(item["end"]) * 1000))
+        result.append({
+            "word": token,
+            "source_start_ms": start_ms,
+            "source_end_ms": end_ms,
+            "probability": float(item.get("probability", 0.0)),
+        })
+    return result or None
+
+
 def capture_date_from_filename(file_name: str) -> str:
     """Return the source capture date encoded in a supported filename; never use download/FS time."""
     capture = capture_time_from_filename(file_name)
@@ -281,11 +349,9 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
             clip_timestamps=clip_timestamps,
         )
         for segment in segments:
-            matched_window_index = next((
-                index for index, window in enumerate(asr_windows, 1)
-                if segment.start * 1000 >= int(window["start_ms"]) - 30
-                and segment.end * 1000 <= int(window["end_ms"]) + 30
-            ), None)
+            matched_window_index = match_vad_window(
+                segment.start * 1000, segment.end * 1000, asr_windows
+            )
             if matched_window_index is None:
                 unmapped_segments.append({
                     "raw_start_s": segment.start, "raw_end_s": segment.end,
@@ -336,10 +402,11 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
                 "text": text, "reason": "SEGMENT_OUTSIDE_SOURCE",
             })
             continue
-        words = []
+        native_words = []
+        native_unmapped = []
         for word in (segment.words or []):
             if word.start is None or word.end is None:
-                unmapped_words.append({
+                native_unmapped.append({
                     "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
                     "vad_window_index": window_index, "reason": "MISSING_WORD_TIMESTAMP",
                 })
@@ -348,19 +415,25 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
                 word_start_ms, word_end_ms = source_offsets_from_crop(
                     crop_start_ms, word.start, word.end
                 )
-            except ValueError:
-                unmapped_words.append({
+            except (ValueError, TypeError):
+                native_unmapped.append({
+                    "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
+                    "vad_window_index": window_index, "reason": "NON_POSITIVE_WORD_INTERVAL",
+                })
+                continue
+            if word_end_ms <= word_start_ms:
+                native_unmapped.append({
                     "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
                     "vad_window_index": window_index, "reason": "NON_POSITIVE_WORD_INTERVAL",
                 })
                 continue
             if word_start_ms < segment_start_ms or word_end_ms > segment_end_ms:
-                unmapped_words.append({
+                native_unmapped.append({
                     "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
                     "vad_window_index": window_index, "reason": "WORD_OUTSIDE_SEGMENT",
                 })
                 continue
-            words.append({
+            native_words.append({
                 "start": round(word_start_ms / 1000.0, 3),
                 "end": round(word_end_ms / 1000.0, 3),
                 "source_offset_ms": word_start_ms,
@@ -377,6 +450,66 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
                 "probability": round(float(word.probability), 4),
                 "alignment_method": "ASR_NATIVE",
             })
+
+        word_alignment_method = "ASR_NATIVE"
+        words = native_words
+        if native_unmapped or not segment.words:
+            try:
+                aligned_words = forced_align_segment_words(
+                    model, audio, text, segment_start_ms, segment_end_ms,
+                    source_duration_ms, inference_language,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "FORCED_ALIGNMENT_FAILED file=%s window=%s segment=%.3f-%.3f error=%s",
+                    row["file"], window_index, segment_start_ms / 1000.0,
+                    segment_end_ms / 1000.0, exc,
+                )
+                aligned_words = None
+            if aligned_words:
+                words = []
+                word_alignment_method = "FORCED_ALIGNMENT"
+                for aligned_word in aligned_words:
+                    word_start_ms = aligned_word["source_start_ms"]
+                    word_end_ms = aligned_word["source_end_ms"]
+                    if (word_end_ms <= word_start_ms or word_start_ms < 0
+                            or word_end_ms > source_duration_ms):
+                        unmapped_words.append({
+                            "word": aligned_word["word"],
+                            "raw_start_s": word_start_ms / 1000.0,
+                            "raw_end_s": word_end_ms / 1000.0,
+                            "vad_window_index": window_index,
+                            "reason": "ZERO_DURATION_AFTER_FORCED_ALIGNMENT",
+                        })
+                        continue
+                    words.append({
+                        "start": round(word_start_ms / 1000.0, 3),
+                        "end": round(word_end_ms / 1000.0, 3),
+                        "source_offset_ms": word_start_ms,
+                        "source_start_ms": word_start_ms,
+                        "source_end_ms": word_end_ms,
+                        "event_time_utc": event_time_from_source_offset(
+                            capture_time.get("recording_started_at_utc"), word_start_ms
+                        ),
+                        "event_end_utc": event_time_from_source_offset(
+                            capture_time.get("recording_started_at_utc"), word_end_ms
+                        ),
+                        "word": aligned_word["word"],
+                        "token_raw": aligned_word["word"],
+                        "probability": round(float(aligned_word["probability"]), 4),
+                        "alignment_method": "FORCED_ALIGNMENT",
+                    })
+            else:
+                unmapped_words.extend(native_unmapped)
+
+        if word_alignment_method == "FORCED_ALIGNMENT" and words:
+            segment_start_ms = min(
+                segment_start_ms, min(word["source_start_ms"] for word in words)
+            )
+            segment_end_ms = max(
+                segment_end_ms, max(word["source_end_ms"] for word in words)
+            )
+
         item = {
             "start": round(segment_start_ms / 1000.0, 3),
             "end": round(segment_end_ms / 1000.0, 3),
@@ -395,6 +528,7 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
             "no_speech_prob": round(float(segment.no_speech_prob), 4),
             "compression_ratio": round(float(segment.compression_ratio), 4),
             "words": words,
+            "word_alignment_method": word_alignment_method,
             "vad_window_kind": window["kind"],
             "vad_window_index": window_index,
         }
