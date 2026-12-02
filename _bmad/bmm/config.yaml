@@ -1,0 +1,8 @@
+project_name: Stargrad Voice
+user_name: Пользователь
+communication_language: Russian
+document_output_language: Russian
+user_skill_level: advanced
+planning_artifacts: docs
+implementation_artifacts: _bmad-output/implementation-artifacts
+output_folder: _bmad-output

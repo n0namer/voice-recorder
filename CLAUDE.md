@@ -1,6 +1,6 @@
-# CLAUDE.md — Voice Recorder
+# CLAUDE.md — Stargrad Voice
 
-A private, secure personal voice recorder for Android. Native Kotlin + Jetpack
+A reusable, secure voice-recording product for Android. Client-specific deployments follow `CLIENT_DEPLOYMENT.md`. Native Kotlin + Jetpack
 Compose (Material3), same toolchain as `clear-mic-router/` (AGP 8.7.3, Kotlin
 2.0.21, Gradle 8.14.3, compileSdk 35, minSdk 31, targetSdk 35, JDK 17).
 
@@ -20,17 +20,17 @@ Compose (Material3), same toolchain as `clear-mic-router/` (AGP 8.7.3, Kotlin
 - **Biometric gate** — the UI (playback/list/settings/Drive) is behind
   `BiometricPrompt` (strong biometric or device credential). Starting a recording is
   NOT gated (fast capture); only *viewing* recordings is.
-- **Google Drive backup** — uploads to the private `appDataFolder` via WorkManager,
-  with Wi-Fi-only / auto-upload / delete-after-upload options.
+- **Google Drive backup** — uploads to the user's visible My Drive / `Stargrad Voice` folder
+  using the `drive.file` scope and WorkManager, with Wi-Fi-only / auto-upload / delete-after-upload options.
 
 ## Privacy model
 For recording **your own** conversations/notes. Protection is about other people who
 pick up the phone, not concealment from anyone being recorded: biometric lock,
-`FLAG_SECURE` (no screenshots / blank Recents thumbnail), private Drive appDataFolder,
-neutral name/icon. The recording notification and green mic indicator are mandated by
-Android for any background mic use and cannot be removed or disguised.
+`FLAG_SECURE` (no screenshots / blank Recents thumbnail), and a user-authorized Drive
+folder. The recording notification and green mic indicator are mandated by Android for
+any background mic use and cannot be removed or disguised.
 
-## Architecture (`app/src/main/java/com/voicerecorder/`)
+## Architecture (`app/src/main/java/com/stargrad/voice/`)
 - `MainActivity` — `FragmentActivity` (BiometricPrompt requires one); sets
   `FLAG_SECURE`; hosts the Compose UI; owns playback (`MediaPlayer`), permission
   requests, and Google sign-in.
@@ -49,8 +49,8 @@ Android for any background mic use and cannot be removed or disguised.
   recording on open/unlock via `maybeAutoStart()` — the literal "always record" mode.
 - `storage/RecordingStore` — files in `filesDir/recordings/`; upload-state tracking.
 - `security/BiometricGate` — `BiometricPrompt` wrapper.
-- `drive/DriveAuth` — Google sign-in (scope `DRIVE_APPDATA`) + Drive client factory.
-- `drive/DriveUploader` — Drive v3 create into `appDataFolder`.
+- `drive/DriveAuth` — Google Identity authorization (scope `drive.file`) + Drive client factory.
+- `drive/DriveUploader` — Drive v3 create into the visible My Drive / `Stargrad Voice` folder.
 - `drive/UploadWorker` — WorkManager `CoroutineWorker` (constraints, retry, dedupe).
 - `ui/HomeScreen` + `ui/theme/Theme` — Compose Material3 (dynamic color).
 
@@ -62,14 +62,13 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 Native Kotlin, so the RN/CMake 260-char long-path junction trick is NOT needed here.
 
 ## Google Drive setup (required before sync works)
-Drive sync needs an Android OAuth client keyed to package name (`dev.shivarya.voicerecorder`,
+Drive sync needs an Android OAuth client keyed to package name (`com.stargrad.voice`,
 `google-services.json`/Firebase NOT required) + SHA-1 — no client secret is embedded in the
 app. See the `voice-release` skill for the full Console walkthrough (enable Drive API, OAuth
-consent screen + `drive.appdata` scope + test user, OAuth client ID → Android).
+consent screen + `drive.file` scope + test user, OAuth client ID → Android).
 Debug SHA-1 for local testing:
 `keytool -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android`
-Recordings land in the hidden appDataFolder; verify via the Drive API with
-`files.list(spaces="appDataFolder")` (they won't show in drive.google.com).
+Recordings land in the visible **My Drive → Stargrad Voice** folder.
 
 ## Known platform constraints
 - **No true auto-record on boot**: mic foreground services can't be started from the

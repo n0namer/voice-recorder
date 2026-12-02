@@ -14,11 +14,11 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.voicerecorder"
+    namespace = "com.stargrad.voice"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.shivarya.voicerecorder"
+        applicationId = "com.stargrad.voice"
         minSdk = 31
         targetSdk = 35
         versionCode = 1
@@ -75,6 +75,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     // Compose / UI
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
@@ -93,8 +94,8 @@ dependencies {
     // Background upload
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 
-    // Google Drive (appDataFolder sync)
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
+    // Google Drive (visible My Drive folder sync)
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     implementation("com.google.api-client:google-api-client-android:2.7.0") {
         exclude(group = "org.apache.httpcomponents")
         exclude(group = "com.google.guava", module = "guava-jdk5")

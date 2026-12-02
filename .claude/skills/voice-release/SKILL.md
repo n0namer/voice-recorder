@@ -3,8 +3,8 @@ name: voice-release
 description: Build the signed release APK/AAB for Voice Recorder, verify the signature, report the signing SHA-1, and install/distribute. Use when shipping a voice-recorder build or when the release SHA-1 is needed for the Drive OAuth client.
 ---
 
-Produce a production-signed Voice Recorder build. Package (applicationId):
-`dev.shivarya.voicerecorder`; code namespace stays `com.voicerecorder`.
+Produce a production-signed Stargrad Voice build. Package (applicationId):
+`com.stargrad.voice`; code namespace is `com.stargrad.voice`.
 
 ## Signing prerequisites
 
@@ -63,9 +63,9 @@ Sideload: copy `app-release.apk` to the phone and tap it. Play Store: upload the
 The app authenticates the **Android OAuth client by package name + SHA-1** — there is **no
 client ID or secret embedded in the app**. In Google Cloud Console:
 1. Enable the **Drive API**.
-2. OAuth consent screen: add scope `https://www.googleapis.com/auth/drive.appdata`; add your
+2. OAuth consent screen: add scope `https://www.googleapis.com/auth/drive.file`; add your
    Google account under **Test users** while the app is in "Testing".
-3. Create an **OAuth client ID → Android** with package `dev.shivarya.voicerecorder` and the
+3. Create an **OAuth client ID → Android** with package `com.stargrad.voice` and the
    release SHA-1 above. (A "Web application" client will NOT work — sign-in fails with
    `ApiException` status 10 / DEVELOPER_ERROR.)
 

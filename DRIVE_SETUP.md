@@ -1,118 +1,49 @@
-# Google Drive setup (step by step)
+# Stargrad Voice — Google Drive setup
 
-The app backs up recordings to a **private appDataFolder** in your Google Drive.
-It uses `GoogleSignIn` + the Drive REST API (no Firebase, no `google-services.json`,
-no client secret shipped in the app). An Android OAuth client is validated purely by
-your app's **package name** + **signing certificate SHA-1**. You must create that
-OAuth client once. ~10 minutes.
+The app uploads original `.m4a` recordings into a visible **Stargrad Voice** folder in the user's My Drive. The folder is created automatically on the first upload.
 
-Package name: `com.voicerecorder`
-Scope used: `https://www.googleapis.com/auth/drive.appdata` (app-private folder only)
+## Android application identity
 
----
+- Application ID / Android OAuth package: `com.stargrad.voice`
+- Kotlin namespace: `com.stargrad.voice`
+- OAuth scope: `https://www.googleapis.com/auth/drive.file`
+- Debug SHA-1 on VP49: `DA:45:67:72:C6:A3:2C:7B:38:F5:BC:0F:9A:1E:79:EC:14:13:AE:4D`
+- Release SHA-1 (release keystore): `EB:10:13:13:02:4E:AB:AE:09:3F:21:D1:CF:7D:DB:25:77:0B:ED:B1`
 
-## 1. Get your signing SHA-1
+Register an Android OAuth client using the exact package above and the SHA-1 for the certificate that signs the installed APK. The debug and release builds use different signing certificates.
 
-You need the SHA-1 of the keystore that signs the build you'll run.
+## One-time Google configuration
 
-**Debug build** (for testing on your own device/emulator):
-```powershell
-keytool -list -v `
-  -keystore "$env:USERPROFILE\.android\debug.keystore" `
-  -alias androiddebugkey -storepass android -keypass android
-```
+1. Open [Google Cloud Console](https://console.cloud.google.com/).
+2. Select the project used for this app.
+3. Enable **Google Drive API**.
+4. Configure the OAuth consent screen. If the app is in Testing mode, add the Google account used on the phone as a test user.
+5. Add the OAuth scope `https://www.googleapis.com/auth/drive.file`.
+6. Under Credentials, create an **Android OAuth client** with package `com.stargrad.voice` and the SHA-1 matching the installed build.
+7. Confirm the Android OAuth client and Drive API are in the same Cloud project.
 
-**Release build** (for Play Store): use your release keystore instead:
-```powershell
-keytool -list -v -keystore "path\to\release.jks" -alias <your-alias>
-```
+No client secret or Google service-account key belongs in this Android repository.
 
-If you distribute through **Google Play App Signing**, also add the SHA-1 that Play
-shows under *Play Console → your app → Test and release → App integrity → App signing
-key certificate*. (Play re-signs your app, so the on-device SHA-1 is Play's, not yours.)
+The app uses Google Identity Services AuthorizationClient and obtains a fresh short-lived access token for each background upload. Tokens are not stored in the repository.
 
-Copy the `SHA1:` line (e.g. `AB:CD:...:EF`).
+## Upload behaviour
 
----
-
-## 2. Create / choose a Google Cloud project
-
-1. Go to <https://console.cloud.google.com/>.
-2. Top bar → project picker → **New Project** (or reuse an existing one). Name it
-   e.g. `voice-recorder`. Create, then select it.
-
----
-
-## 3. Enable the Drive API
-
-1. Left menu → **APIs & Services → Library**.
-2. Search **Google Drive API** → open it → **Enable**.
-
----
-
-## 4. Configure the OAuth consent screen
-
-1. **APIs & Services → OAuth consent screen**.
-2. User type: **External** → Create.
-3. Fill the required fields (app name `Recorder`, your support email, developer email).
-4. **Scopes** → *Add or remove scopes* → add:
-   `https://www.googleapis.com/auth/drive.appdata`
-   (it's a **non-sensitive/limited** scope — it grants access only to the app's own
-   hidden folder, so it does **not** require Google's app-verification review.)
-5. **Test users**: while the app is in "Testing" mode, add every Google account you'll
-   sign in with (including your own). Save.
-   - You can stay in Testing indefinitely for personal use. Only "Publishing" to
-     production would matter for other users, and `drive.appdata` avoids the heavy
-     verification even then.
-
----
-
-## 5. Create the Android OAuth client ID
-
-1. **APIs & Services → Credentials → Create credentials → OAuth client ID**.
-2. Application type: **Android**.
-3. **Package name**: `com.voicerecorder`
-4. **SHA-1 certificate fingerprint**: paste the SHA-1 from step 1.
-5. Create. (No client secret is generated or needed for Android clients.)
-
-That's it — the app now recognizes your device/build. Nothing to paste back into the
-code; the OAuth client is matched by package name + SHA-1 at sign-in time.
-
----
-
-## 6. Use it in the app
-
-1. Build/install the app (see `CLAUDE.md`).
-2. Open the app (unlock with biometrics) → **Google Drive backup → Sign in**.
-3. Pick the account you added as a test user, and approve the appdata permission.
-4. Toggle **Auto-upload each segment** (uploads new segments automatically) and/or tap
-   **Sync now** (uploads everything not yet uploaded).
-5. Optional: **Upload on Wi-Fi only** and **Delete local file after upload**.
-
----
-
-## 7. Verify the uploads
-
-Recordings go to the hidden appDataFolder, so they **do not** appear at
-drive.google.com. To confirm they're there:
-
-- In-app: each recording shows a cloud-check badge once uploaded.
-- Via API (OAuth Playground or a quick script), list the space:
-  ```
-  GET https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name,size)
-  ```
-  Authorize with the `drive.appdata` scope for the same account.
-
-To wipe backups, uninstalling the app removes its appDataFolder automatically, or you
-can revoke access at <https://myaccount.google.com/permissions>.
-
----
+- Auto-upload is enabled by default for new installs.
+- Uploads use any connected network by default; Wi-Fi-only can be enabled in settings.
+- Finished recordings are queued through WorkManager and survive app/process restarts.
+- Local originals are retained after upload unless the user explicitly enables deletion.
+- Each recording has a collision-resistant local name.
+- A Drive file ID is generated and persisted locally before upload. Retries reuse that ID to prevent duplicates after lost responses.
+- A successful upload is marked locally only after Drive confirms the file ID.
+- Signing in queues existing local recordings when auto-upload is enabled.
 
 ## Troubleshooting
 
-| Symptom | Cause / fix |
+| Symptom | Likely cause / action |
 |---|---|
-| Sign-in dialog closes with "Drive sign-in failed" | OAuth client SHA-1/package mismatch (wrong keystore), or the account isn't a **test user**. Re-check steps 4–5. `ApiException` status `10` = DEVELOPER_ERROR = SHA-1/package wrong. |
-| Sign-in works but uploads never appear | Drive API not enabled (step 3), or the account has no network under the chosen constraint (Wi-Fi-only toggle). |
-| "Access blocked: app not verified" | You're signing in with an account not on the test-users list while in Testing. Add it (step 4). |
-| Uploads retry forever | The worker retries until an account is set; sign in to Drive, then tap **Sync now**. |
+| `ApiException: 10` / `DEVELOPER_ERROR` | Android OAuth client package name or signing SHA-1 does not match the installed APK, or the wrong Cloud project is selected. |
+| Sign-in succeeds but upload returns 403 | Confirm Drive API is enabled and `drive.file` is present in the OAuth consent configuration and was granted by the account. |
+| Upload remains queued | Check internet connectivity and the Wi-Fi-only setting. WorkManager retries failed uploads with exponential backoff. |
+| File is not visible in Drive | Open **My Drive → Stargrad Voice**. |
+
+Older files in the former app's `appDataFolder` are not automatically migrated. New uploads use the visible Stargrad Voice folder.

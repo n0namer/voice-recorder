@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Opt-in resume of recording after a reboot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- Google Drive backup. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -44,7 +45,7 @@
         <!-- One-tap trampoline: starts/stops recording then finishes, no UI, no unlock. -->
         <activity
             android:name=".QuickRecordActivity"
-            android:exported="true"
+            android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""
@@ -68,6 +69,8 @@
                 android:name="android.service.quicksettings.ACTIVE_TILE"
                 android:value="true" />
         </service>
+
+        <receiver android:name=".service.RecordingScheduleReceiver" android:enabled="true" android:exported="false" />
 
         <receiver
             android:name=".service.BootReceiver"
