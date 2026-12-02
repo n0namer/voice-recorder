@@ -39,3 +39,13 @@ WhisperX is not required to accelerate the current ASR path. It would add a sepa
 ## Current archive integrity snapshot
 
 Final readback after the 20:03 scheduled incremental pass: 346 M4A, 346 manifest rows, 346 JSON outputs; zero missing outputs, source/manifest SHA mismatches, manifest omissions, size mismatches, segment-bound errors, invalid JSON, missing local files, duplicate Drive IDs, or partial files. Statuses: 19 TRANSCRIBED, 72 TRANSCRIBED_REVIEW, 177 REVIEW_REQUIRED, 40 NO_SIGNAL, 38 VAD_NO_SPEECH. Manual-review queue: 177. Machine hypotheses only; no human verification is claimed.
+
+## Superseding operational decision — Russian-first batch (2026-12-02, later user clarification)
+
+The earlier decision above remains the historical result of the mixed-language 40-file experiment (sequences 299–338). It is superseded for the current restaurant workload by the explicit user instruction that the latest source-capture-date recordings are the user's own and the operating language is Russian. The production policy is now forced `language="ru"`; automatic language detection is not used for this workload.
+
+Same-sample test on the 10 newest 2026-12-02 recordings (sequences 341–350), with timestamps ON and source SHA verified: batch 8 ASR sum 4.977 s; batch 16 4.345 s (~12.7% faster); transcript sequence similarity 10/10 exact. Both emitted one raw zero-duration word on seq341; the real production runner smoke test confirmed this token is quarantined in `unmapped_words`, not persisted as an invalid mapped interval, and forces `REVIEW_REQUIRED`. Batch 16 is selected. Full details: `docs/reports/2026-12-02-russian-batch-timestamp-benchmark.md`.
+
+Capture-time priority is newest-first using source filename `dt`/`tm` metadata, never download/Windows file timestamps. The date-scoped production reprocess covers all 133 files captured on 2026-12-02 from the 354-file inventory snapshot; previous JSON/TXT hypotheses are archived before replacement. The 34 unparseable legacy filenames are older 2026-11-30 items and are excluded from this date filter rather than guessed.
+
+WhisperX/PyTorch remain out of the production stack. Keep Silero VAD v6 ONNX on CPU, faster-whisper large-v3-turbo on CUDA `int8_float16`, one model per invocation, word timestamps ON, and review gating. Machine-generated text is not human-verified.

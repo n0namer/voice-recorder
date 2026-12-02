@@ -61,6 +61,57 @@ def summarize_language_observations(observations):
     ) / total_duration
     return chosen, round(probability, 4)
 
+
+def capture_date_from_filename(file_name: str) -> str:
+    """Return the source capture date encoded in a supported filename; never use download/FS time."""
+    capture = capture_time_from_filename(file_name)
+    raw = capture.get("capture_time_raw") or {}
+    date = raw.get("dt")
+    if not date:
+        tm = raw.get("tm")
+        if tm:
+            date = str(tm)[:8]
+    if not date:
+        local = raw.get("local_wall_time")
+        if local:
+            digits = "".join(ch for ch in str(local) if ch.isdigit())
+            date = digits[:8]
+    if not date or len(str(date)) != 8 or not str(date).isdigit():
+        raise ValueError(f"Capture date is unavailable in recording filename: {file_name}")
+    value = str(date)
+    try:
+        datetime.strptime(value, "%Y%m%d")
+    except ValueError as exc:
+        raise ValueError(f"Invalid capture date in recording filename: {file_name}") from exc
+    return f"{value[:4]}-{value[4:6]}-{value[6:8]}"
+
+
+def capture_time_sort_key(row: dict):
+    """Stable local-wall-clock sort key; UTC-capable formats are already cross-checked by the parser."""
+    file_name = row["file"]
+    capture = capture_time_from_filename(file_name)
+    raw = capture.get("capture_time_raw") or {}
+    local = raw.get("local_wall_time")
+    if local:
+        sortable = "".join(ch for ch in str(local) if ch.isdigit())
+    elif raw.get("dt"):
+        sortable = str(raw["dt"]) + "".join(ch for ch in str(raw.get("tm", "")) if ch.isdigit())[:6]
+        sortable += str(raw.get("ms", "000"))
+    elif raw.get("tm"):
+        sortable = "".join(ch for ch in str(raw["tm"]) if ch.isdigit())[:14]
+    else:
+        sortable = ""
+    sequence = capture.get("segment_sequence")
+    if sequence is None:
+        sequence = int(raw.get("seq", 0) or 0)
+    return sortable, int(sequence), file_name
+
+
+def sort_rows_by_capture_time(rows, *, newest_first: bool = True):
+    """Sort by capture time from filename, not by download order or filesystem timestamps."""
+    return sorted(rows, key=capture_time_sort_key, reverse=bool(newest_first))
+
+
 def archive_previous_output(out_json: Path, out_txt: Path, stem: str) -> int:
     """Preserve the previous hypothesis before the compatibility 'latest' file is replaced."""
     versions = ROOT / "transcripts" / "versions" / stem
@@ -74,7 +125,7 @@ def archive_previous_output(out_json: Path, out_txt: Path, stem: str) -> int:
             shutil.copy2(out_txt, versions / f"{archive_id}.txt")
     return len(list(versions.glob("*.json"))) + 1
 
-def transcribe_one(model, row, args, logger, vad_detector=None):
+def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=None):
     source = ROOT / "incoming" / row["file"]
     stem = source.stem
     out_json = ROOT / "transcripts" / "raw" / f"{stem}.json"
@@ -113,6 +164,10 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
         vad_detector = SileroOnnxVAD(ROOT / "models" / "silero_vad_v6.onnx")
 
     started = time.time()
+    requested_language = getattr(args, "language", "ru")
+    language_mode = "auto" if requested_language == "auto" else "forced"
+    inference_language = None if language_mode == "auto" else requested_language
+    batch_size = int(getattr(args, "batch_size", 16))
     audio = decode_audio_file(source, FFMPEG)
     source_duration_ms = int(round(len(audio) * 1000 / 16_000))
     container_creation_time_utc = probe_container_creation_time(source, FFPROBE)
@@ -146,9 +201,11 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
         "model": args.model,
         "vad_model": "Silero VAD v6 ONNX",
         "vad_engine": "onnxruntime",
-        "language": None,
+        "language": requested_language if language_mode == "forced" else None,
+        "language_mode": language_mode,
         "language_probability": None,
-        "audio_variant": "original_source_crops_in_memory",
+        "batch_size": batch_size if batch_pipeline is not None else None,
+        "audio_variant": "original_source_vad_clips_in_memory" if batch_pipeline is not None else "original_source_crops_in_memory",
         "gain_db": 0.0,
         "status": None,
         "pipeline_status": None,
@@ -190,102 +247,167 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
 
     packed = []
     unmapped_words = []
+    unmapped_segments = []
     language_observations = []
     transcript_parts = []
-    for window_index, window in enumerate(asr_windows, 1):
-        crop_start_ms = int(window["start_ms"])
-        crop_end_ms = int(window["end_ms"])
-        sample_start = int(round(crop_start_ms * 16_000 / 1000))
-        sample_end = int(round(crop_end_ms * 16_000 / 1000))
-        crop_audio = audio[sample_start:sample_end]
-        if crop_audio.size == 0:
-            raise ValueError(f"Empty VAD crop {crop_start_ms}-{crop_end_ms} ms in {row['file']}")
-        segments, info = model.transcribe(
-            crop_audio,
-            task="transcribe",
-            language=None,
+    inference_entries = []
+    batch_info = None
+
+    if batch_pipeline is not None:
+        clip_timestamps = []
+        for window in asr_windows:
+            clip_start_ms = int(window["start_ms"])
+            clip_end_ms = int(window["end_ms"])
+            cursor_ms = clip_start_ms
+            while cursor_ms < clip_end_ms:
+                stop_ms = min(cursor_ms + 30_000, clip_end_ms)
+                clip_timestamps.append({"start": round(cursor_ms / 1000.0, 3),
+                                        "end": round(stop_ms / 1000.0, 3)})
+                cursor_ms = stop_ms
+        segments, batch_info = batch_pipeline.transcribe(
+            audio,
+            batch_size=batch_size,
+            language=inference_language,
             beam_size=5,
             condition_on_previous_text=False,
             word_timestamps=True,
+            without_timestamps=False,
             vad_filter=False,
+            clip_timestamps=clip_timestamps,
         )
-        language_observations.append((info, window))
         for segment in segments:
-            text = (segment.text or "").strip()
+            matched_window_index = next((
+                index for index, window in enumerate(asr_windows, 1)
+                if segment.start * 1000 >= int(window["start_ms"]) - 30
+                and segment.end * 1000 <= int(window["end_ms"]) + 30
+            ), None)
+            if matched_window_index is None:
+                unmapped_segments.append({
+                    "raw_start_s": segment.start, "raw_end_s": segment.end,
+                    "text": segment.text, "reason": "SEGMENT_OUTSIDE_VAD_WINDOW",
+                })
+                continue
+            inference_entries.append((segment, 0, matched_window_index))
+        language_observations = [
+            (batch_info, asr_windows[0])
+        ] if batch_info is not None else []
+    else:
+        for window_index, window in enumerate(asr_windows, 1):
+            crop_start_ms = int(window["start_ms"])
+            crop_end_ms = int(window["end_ms"])
+            sample_start = int(round(crop_start_ms * 16_000 / 1000))
+            sample_end = int(round(crop_end_ms * 16_000 / 1000))
+            crop_audio = audio[sample_start:sample_end]
+            if crop_audio.size == 0:
+                raise ValueError(f"Empty VAD crop {crop_start_ms}-{crop_end_ms} ms in {row['file']}")
+            segments, info = model.transcribe(
+                crop_audio,
+                task="transcribe",
+                language=inference_language,
+                beam_size=5,
+                condition_on_previous_text=False,
+                word_timestamps=True,
+                vad_filter=False,
+            )
+            language_observations.append((info, window))
+            inference_entries.extend((segment, crop_start_ms, window_index) for segment in segments)
+
+    for segment, crop_start_ms, window_index in inference_entries:
+        window = asr_windows[window_index - 1]
+        text = (segment.text or "").strip()
+        try:
             segment_start_ms, segment_end_ms = source_offsets_from_crop(
                 crop_start_ms, segment.start, segment.end
             )
-            if segment_start_ms < 0 or segment_end_ms <= segment_start_ms or segment_end_ms > source_duration_ms:
-                raise ValueError(
-                    f"ASR offsets outside original source: {segment_start_ms}-{segment_end_ms} ms / {source_duration_ms} ms"
-                )
-            words = []
-            for word in (segment.words or []):
-                if word.start is None or word.end is None:
-                    unmapped_words.append({
-                        "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
-                        "vad_window_index": window_index, "reason": "MISSING_WORD_TIMESTAMP",
-                    })
-                    continue
-                try:
-                    word_start_ms, word_end_ms = source_offsets_from_crop(
-                        crop_start_ms, word.start, word.end
-                    )
-                except ValueError:
-                    unmapped_words.append({
-                        "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
-                        "vad_window_index": window_index, "reason": "NON_POSITIVE_WORD_INTERVAL",
-                    })
-                    continue
-                if word_start_ms < segment_start_ms or word_end_ms > segment_end_ms:
-                    unmapped_words.append({
-                        "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
-                        "vad_window_index": window_index, "reason": "WORD_OUTSIDE_SEGMENT",
-                    })
-                    continue
-                words.append({
-                    "start": round(word_start_ms / 1000.0, 3),
-                    "end": round(word_end_ms / 1000.0, 3),
-                    "source_offset_ms": word_start_ms,
-                    "source_start_ms": word_start_ms,
-                    "source_end_ms": word_end_ms,
-                    "event_time_utc": event_time_from_source_offset(
-                        capture_time.get("recording_started_at_utc"), word_start_ms
-                    ),
-                    "event_end_utc": event_time_from_source_offset(
-                        capture_time.get("recording_started_at_utc"), word_end_ms
-                    ),
-                    "word": word.word,
-                    "token_raw": word.word,
-                    "probability": round(float(word.probability), 4),
-                    "alignment_method": "ASR_NATIVE",
+        except ValueError:
+            unmapped_segments.append({
+                "raw_start_s": segment.start, "raw_end_s": segment.end,
+                "text": text, "reason": "INVALID_SEGMENT_INTERVAL",
+            })
+            continue
+        if segment_start_ms < 0 or segment_end_ms <= segment_start_ms or segment_end_ms > source_duration_ms:
+            unmapped_segments.append({
+                "raw_start_s": segment.start, "raw_end_s": segment.end,
+                "text": text, "reason": "SEGMENT_OUTSIDE_SOURCE",
+            })
+            continue
+        words = []
+        for word in (segment.words or []):
+            if word.start is None or word.end is None:
+                unmapped_words.append({
+                    "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
+                    "vad_window_index": window_index, "reason": "MISSING_WORD_TIMESTAMP",
                 })
-            item = {
-                "start": round(segment_start_ms / 1000.0, 3),
-                "end": round(segment_end_ms / 1000.0, 3),
-                "source_offset_ms": segment_start_ms,
-                "source_start_ms": segment_start_ms,
-                "source_end_ms": segment_end_ms,
+                continue
+            try:
+                word_start_ms, word_end_ms = source_offsets_from_crop(
+                    crop_start_ms, word.start, word.end
+                )
+            except ValueError:
+                unmapped_words.append({
+                    "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
+                    "vad_window_index": window_index, "reason": "NON_POSITIVE_WORD_INTERVAL",
+                })
+                continue
+            if word_start_ms < segment_start_ms or word_end_ms > segment_end_ms:
+                unmapped_words.append({
+                    "word": word.word, "raw_start_s": word.start, "raw_end_s": word.end,
+                    "vad_window_index": window_index, "reason": "WORD_OUTSIDE_SEGMENT",
+                })
+                continue
+            words.append({
+                "start": round(word_start_ms / 1000.0, 3),
+                "end": round(word_end_ms / 1000.0, 3),
+                "source_offset_ms": word_start_ms,
+                "source_start_ms": word_start_ms,
+                "source_end_ms": word_end_ms,
                 "event_time_utc": event_time_from_source_offset(
-                    capture_time.get("recording_started_at_utc"), segment_start_ms
+                    capture_time.get("recording_started_at_utc"), word_start_ms
                 ),
                 "event_end_utc": event_time_from_source_offset(
-                    capture_time.get("recording_started_at_utc"), segment_end_ms
+                    capture_time.get("recording_started_at_utc"), word_end_ms
                 ),
-                "text": text,
-                "text_raw": text,
-                "avg_logprob": round(float(segment.avg_logprob), 4),
-                "no_speech_prob": round(float(segment.no_speech_prob), 4),
-                "compression_ratio": round(float(segment.compression_ratio), 4),
-                "words": words,
-                "vad_window_kind": window["kind"],
-                "vad_window_index": window_index,
-            }
-            packed.append(item)
-            if text:
-                transcript_parts.append(text)
+                "word": word.word,
+                "token_raw": word.word,
+                "probability": round(float(word.probability), 4),
+                "alignment_method": "ASR_NATIVE",
+            })
+        item = {
+            "start": round(segment_start_ms / 1000.0, 3),
+            "end": round(segment_end_ms / 1000.0, 3),
+            "source_offset_ms": segment_start_ms,
+            "source_start_ms": segment_start_ms,
+            "source_end_ms": segment_end_ms,
+            "event_time_utc": event_time_from_source_offset(
+                capture_time.get("recording_started_at_utc"), segment_start_ms
+            ),
+            "event_end_utc": event_time_from_source_offset(
+                capture_time.get("recording_started_at_utc"), segment_end_ms
+            ),
+            "text": text,
+            "text_raw": text,
+            "avg_logprob": round(float(segment.avg_logprob), 4),
+            "no_speech_prob": round(float(segment.no_speech_prob), 4),
+            "compression_ratio": round(float(segment.compression_ratio), 4),
+            "words": words,
+            "vad_window_kind": window["kind"],
+            "vad_window_index": window_index,
+        }
+        packed.append(item)
+        if text:
+            transcript_parts.append(text)
 
-    language, language_probability = summarize_language_observations(language_observations)
+    if language_mode == "forced":
+        language = requested_language
+        if batch_info is not None:
+            language_probability = float(getattr(batch_info, "language_probability", 0.0))
+        else:
+            _, language_probability = summarize_language_observations(language_observations)
+    elif batch_info is not None:
+        language = getattr(batch_info, "language", None) or "unknown"
+        language_probability = float(getattr(batch_info, "language_probability", 0.0))
+    else:
+        language, language_probability = summarize_language_observations(language_observations)
     weak_segments = [
         item for item in packed
         if item["avg_logprob"] < -0.8
@@ -293,14 +415,15 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
         or item["no_speech_prob"] > 0.5
     ]
     has_uncertain = any(window["contains_uncertain"] for window in asr_windows)
-    has_invalid_word_timestamps = bool(unmapped_words)
+    has_invalid_word_timestamps = bool(unmapped_words or unmapped_segments)
     has_capture_time_conflict = bool(capture_time.get("capture_time_conflict"))
+    has_low_language_confidence = language_mode == "auto" and language_probability < 0.75
     needs_review = (
         has_uncertain
         or has_invalid_word_timestamps
         or has_capture_time_conflict
         or not transcript_parts
-        or language_probability < 0.75
+        or has_low_language_confidence
         or bool(weak_segments)
     )
     status = "REVIEW_REQUIRED" if needs_review else "ASR_COMPLETED"
@@ -309,9 +432,12 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
         "pipeline_status": status,
         "legacy_status": "TRANSCRIBED_REVIEW" if needs_review else "TRANSCRIBED",
         "language": language,
+        "language_mode": language_mode,
         "language_probability": round(language_probability, 4),
+        "batch_size": batch_size if batch_pipeline is not None else None,
         "segments": packed,
         "unmapped_words": unmapped_words,
+        "unmapped_segments": unmapped_segments,
         "transcript": "\n".join(transcript_parts),
         "needs_review": needs_review,
         "review_reasons": [
@@ -320,11 +446,11 @@ def transcribe_one(model, row, args, logger, vad_detector=None):
                 ("INVALID_WORD_TIMESTAMPS", has_invalid_word_timestamps),
                 ("CAPTURE_TIME_CONFLICT", has_capture_time_conflict),
                 ("NO_ASR_TEXT", not transcript_parts),
-                ("LOW_LANGUAGE_CONFIDENCE", language_probability < 0.75),
+                ("LOW_LANGUAGE_CONFIDENCE", has_low_language_confidence),
                 ("WEAK_ASR_SEGMENT", bool(weak_segments)),
             ) if active
         ],
-        "transcription_mode": "independent_vad_source_crops",
+        "transcription_mode": "independent_vad_batched_source_clips" if batch_pipeline is not None else "independent_vad_source_crops",
         "processing_seconds": round(time.time() - started, 2),
     })
     atomic_json(out_json, result)
@@ -354,6 +480,10 @@ def main():
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--compute-type", default="int8_float16")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--language", default="ru", help="ASR language code; use 'auto' only for mixed-language diagnostics")
+    ap.add_argument("--batch-size", type=int, default=16, choices=(1, 4, 8, 16, 32))
+    ap.add_argument("--newest-first", action=argparse.BooleanOptionalAction, default=True)
+    ap.add_argument("--created-date", help="Filter by source capture date YYYY-MM-DD from the recording filename")
     ap.add_argument("--only-quiet", action="store_true")
     ap.add_argument("--only-no-speech", action="store_true")
     ap.add_argument("--vad-model", default=str(ROOT / "models" / "silero_vad_v6.onnx"))
@@ -366,9 +496,29 @@ def main():
                         handlers=[logging.FileHandler(logpath, encoding="utf-8"), logging.StreamHandler(sys.stdout)])
     logger = logging.getLogger("stargrad_asr")
     dll_handles = setup_cuda_dlls()
-    from faster_whisper import WhisperModel
+    from faster_whisper import WhisperModel, BatchedInferencePipeline
 
-    rows = sorted(load_report(), key=lambda r: r["file"])
+    rows = list(load_report())
+    if args.created_date:
+        try:
+            requested_date = datetime.strptime(args.created_date, "%Y-%m-%d").date().isoformat()
+        except ValueError as exc:
+            raise SystemExit(f"--created-date must be YYYY-MM-DD: {exc}")
+        selected = []
+        unparseable = []
+        for row in rows:
+            try:
+                source_date = capture_date_from_filename(row["file"])
+            except ValueError:
+                unparseable.append(row["file"])
+                continue
+            if source_date == requested_date:
+                selected.append(row)
+        if unparseable:
+            logger.warning("DATE_FILTER_EXCLUDED_UNPARSEABLE files=%d examples=%s",
+                           len(unparseable), unparseable[:5])
+        rows = selected
+    rows = sort_rows_by_capture_time(rows, newest_first=args.newest_first)
     if args.only_quiet:
         rows = [r for r in rows if r.get("mean_volume_db") is not None and -90 < r["mean_volume_db"] <= -55]
     if args.only_no_speech:
@@ -381,14 +531,18 @@ def main():
     if args.limit:
         rows = rows[:args.limit]
 
-    logger.info("START files=%d model=%s device=%s compute=%s", len(rows), args.model, args.device, args.compute_type)
+    logger.info("START files=%d model=%s device=%s compute=%s language=%s batch_size=%d newest_first=%s created_date=%s",
+                len(rows), args.model, args.device, args.compute_type, args.language,
+                args.batch_size, args.newest_first, args.created_date)
     vad_detector = SileroOnnxVAD(args.vad_model)
     model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type,
                          download_root=str(ROOT / "models"), cpu_threads=8, num_workers=1)
+    batch_pipeline = BatchedInferencePipeline(model=model)
     summary = []
     for i, row in enumerate(rows, 1):
         try:
-            item = transcribe_one(model, row, args, logger, vad_detector=vad_detector)
+            item = transcribe_one(model, row, args, logger, vad_detector=vad_detector,
+                                  batch_pipeline=batch_pipeline)
         except Exception as e:
             item = {"file": row["file"], "status": "ERROR", "error": f"{type(e).__name__}: {e}"}
             logger.exception("ERROR %s", row["file"])
@@ -400,6 +554,8 @@ def main():
         })
     atomic_json(ROOT / "reports" / "asr_batch_summary.json", {
         "model": args.model, "device": args.device, "compute_type": args.compute_type,
+        "language": args.language, "batch_size": args.batch_size,
+        "newest_first": args.newest_first, "created_date": args.created_date,
         "processed": len(summary), "items": summary,
     })
     counts = {}
