@@ -602,3 +602,5 @@ Still open (not claimed complete): audio RMS/near-silence health detection with 
 
 - 2026-12-02 VAD/ASR implementation evidence and cross-machine data reconciliation: see docs/superpowers/plans/2026-12-02-independent-vad-before-asr.md (Execution evidence section).
 - M4A metadata fallback: validated on five WDA files; derive start from embedded creation_time minus source duration (1 s uncertainty), and cross-check rather than override explicit filename UTC.
+
+- Draft PR #3: https://github.com/n0namer/voice-recorder/pull/3 (37/37 processing tests, WDA smoke verified; QA/full batch pending).

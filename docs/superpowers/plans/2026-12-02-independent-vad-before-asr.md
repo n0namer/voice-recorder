@@ -51,8 +51,8 @@
 ### Task 4 — Acceptance
 - [x] Run the complete processing test suite and compile checks.
 - [x] Verify timeline invariants and exact event-time arithmetic.
-- [ ] Review the final diff and update this plan with evidence.
-- [ ] Publish a draft PR only after tests and local WDA smoke checks are evidenced.
+- [x] Review the final diff and update this plan with evidence.
+- [x] Publish a draft PR only after tests and local WDA smoke checks are evidenced.
 
 ## Task synchronization
 
@@ -89,3 +89,10 @@
 - WDA asr_batch.py is a legacy WSL batch using faster-whisper internal VAD; asr_finalize.py assumes +03:00; silence_scan_non_asr_text.py is post-ASR silencedetect diagnostics. They are not the new pre-ASR gate. Task 3 remains open to align or explicitly retire these legacy entry points.
 - CrewSync: no connector/action, endpoint, or prior task IDs were available in this session. Keep CrewSync sync blocked; do not create duplicate/guessed CrewSync tasks.
 - Full 131/184-file ASR batch has NOT been run. Only bounded smoke tests were run.
+
+
+### Repository publication
+- Commit: f3963baf008f2b9681da5605b750beb50529a820
+- Draft PR: https://github.com/n0namer/voice-recorder/pull/3
+- Base: integration/stargrad-voice-20261201
+- GitHub Issues are disabled (API 410); this plan + draft PR are the repository task record.
