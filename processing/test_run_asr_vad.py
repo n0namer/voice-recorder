@@ -79,8 +79,12 @@ class RunAsrVadTests(unittest.TestCase):
         self.assertEqual(model.calls, [])
         self.assertEqual(result["status"], "VAD_NO_SPEECH")
         self.assertEqual(output["status"], "VAD_NO_SPEECH")
+        self.assertEqual(output["schema_version"], "1.3")
         self.assertEqual(output["source_duration_ms"], 300_000)
         self.assertEqual(output["vad_intervals"][0]["end_ms"], 300_000)
+        self.assertEqual(output["vad_intervals"][0]["start_time_utc"], "2026-12-01T12:35:00.254Z")
+        self.assertEqual(output["vad_intervals"][0]["end_time_utc"], "2026-12-01T12:40:00.254Z")
+        self.assertEqual(output["vad_intervals"][0]["start_local"], "2026-12-01T15:35:00.254+03:00")
 
     def test_only_speech_crops_are_transcribed_and_offsets_return_to_original(self):
         model = FakeAsrModel()
@@ -103,6 +107,9 @@ class RunAsrVadTests(unittest.TestCase):
         self.assertEqual([(w["source_offset_ms"], w["source_end_ms"]) for w in words],
                          [(9_950, 10_050), (19_950, 20_050)])
         self.assertEqual(segments[0]["event_time_utc"], "2026-12-01T12:35:10.104Z")
+        self.assertEqual(output["vad_intervals"][0]["start_time_utc"], "2026-12-01T12:35:10.254Z")
+        self.assertEqual(output["vad_intervals"][0]["start_local"], "2026-12-01T15:35:10.254+03:00")
+        self.assertNotIn("start_time_utc", output["asr_windows"][0])
         self.assertEqual(words[1]["event_time_utc"], "2026-12-01T12:35:20.204Z")
 
     def test_uncertain_window_is_sent_to_asr_but_requires_review(self):

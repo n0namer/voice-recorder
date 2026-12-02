@@ -173,3 +173,56 @@ def apply_container_creation_time(
         raw_fields["source_duration_ms"] = int(source_duration_ms)
         result["capture_time_raw"] = raw_fields
     return result
+
+
+def enrich_vad_interval_times(
+    intervals: list[dict],
+    recording_started_at_utc: str | None,
+    timezone_offset: str | None,
+) -> list[dict]:
+    """Add absolute UTC/local boundaries while retaining canonical source-relative offsets.
+
+    UTC is emitted only when the recording start is timezone-aware. Local ISO timestamps
+    additionally require the explicit numeric offset recorded by Android; no machine-local
+    timezone or filesystem timestamp is ever consulted.
+    """
+    from datetime import timedelta, timezone
+    import re
+
+    local_tz = None
+    if timezone_offset:
+        match = re.fullmatch(r"([+-])(\d{2})(\d{2})", str(timezone_offset))
+        if not match:
+            raise ValueError(f"Invalid explicit timezone offset: {timezone_offset}")
+        hours, minutes = int(match.group(2)), int(match.group(3))
+        if hours > 23 or minutes > 59:
+            raise ValueError(f"Invalid explicit timezone offset: {timezone_offset}")
+        delta = timedelta(hours=hours, minutes=minutes)
+        if match.group(1) == "-":
+            delta = -delta
+        local_tz = timezone(delta)
+
+    started = None
+    if recording_started_at_utc is not None:
+        started = datetime.fromisoformat(str(recording_started_at_utc).replace("Z", "+00:00"))
+        if started.tzinfo is None:
+            raise ValueError("recording_started_at_utc must be timezone-aware")
+        started = started.astimezone(timezone.utc)
+
+    enriched = []
+    for interval in intervals:
+        item = dict(interval)
+        start_ms, end_ms = int(item["start_ms"]), int(item["end_ms"])
+        if start_ms < 0 or end_ms <= start_ms:
+            raise ValueError(f"Invalid VAD interval bounds: {item}")
+        start_utc = event_time_from_source_offset(recording_started_at_utc, start_ms)
+        end_utc = event_time_from_source_offset(recording_started_at_utc, end_ms)
+        item["start_time_utc"] = start_utc
+        item["end_time_utc"] = end_utc
+        item["start_local"] = None
+        item["end_local"] = None
+        if started is not None and local_tz is not None:
+            item["start_local"] = (started + timedelta(milliseconds=start_ms)).astimezone(local_tz).isoformat(timespec="milliseconds")
+            item["end_local"] = (started + timedelta(milliseconds=end_ms)).astimezone(local_tz).isoformat(timespec="milliseconds")
+        enriched.append(item)
+    return enriched

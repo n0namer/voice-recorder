@@ -1,5 +1,5 @@
 import unittest
-from temporal_contract import capture_time_from_filename, seconds_to_source_ms
+from temporal_contract import capture_time_from_filename, seconds_to_source_ms, enrich_vad_interval_times
 
 class CaptureTimeTests(unittest.TestCase):
     def test_android_filename_is_segment_start_and_utc(self):
@@ -117,3 +117,28 @@ class ContainerCreationTimeTests(unittest.TestCase):
         )
         enriched = apply_container_creation_time(capture, None, 300_800)
         self.assertIsNone(enriched["recording_started_at_utc"])
+
+
+class VadAbsoluteTimeTests(unittest.TestCase):
+    def test_vad_intervals_get_utc_and_local_boundaries_from_source_offsets(self):
+        intervals = [{
+            "kind": "SPEECH", "start_ms": 125400, "end_ms": 128900,
+            "mean_speech_probability": 0.91, "peak_rms_dbfs": -22.5,
+        }]
+        enriched = enrich_vad_interval_times(
+            intervals, "2026-12-02T18:25:48.347Z", "+0300"
+        )
+        self.assertEqual(enriched[0]["start_time_utc"], "2026-12-02T18:27:53.747Z")
+        self.assertEqual(enriched[0]["end_time_utc"], "2026-12-02T18:27:57.247Z")
+        self.assertEqual(enriched[0]["start_local"], "2026-12-02T21:27:53.747+03:00")
+        self.assertEqual(enriched[0]["end_local"], "2026-12-02T21:27:57.247+03:00")
+        self.assertEqual(enriched[0]["start_ms"], 125400)
+        self.assertEqual(set(intervals[0]), {"kind", "start_ms", "end_ms", "mean_speech_probability", "peak_rms_dbfs"})
+
+    def test_legacy_interval_does_not_invent_absolute_or_local_time(self):
+        intervals = [{"kind": "NOISE", "start_ms": 1000, "end_ms": 2000}]
+        enriched = enrich_vad_interval_times(intervals, None, None)
+        self.assertIsNone(enriched[0]["start_time_utc"])
+        self.assertIsNone(enriched[0]["end_time_utc"])
+        self.assertIsNone(enriched[0]["start_local"])
+        self.assertIsNone(enriched[0]["end_local"])

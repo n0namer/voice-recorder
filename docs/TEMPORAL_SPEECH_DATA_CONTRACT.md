@@ -46,6 +46,8 @@ UTC вычисляется только при известном и прове�
 
 Все смещения относятся к исходному M4A. Если ASR работает с обрезанным или нормализованным производным WAV, offset crop должен быть прибавлен обратно до записи в canonical evidence. Нормализация громкости не меняет временную ось.
 
+Для каждого VAD interval (`SPEECH`, `UNCERTAIN`, `NOISE`, `DIGITAL_SILENCE`) JSON также хранит `start_time_utc` и `end_time_utc`, вычисленные из capture start + `start_ms`/`end_ms`. `start_local` и `end_local` содержат ISO-8601 с явным смещением из Android filename. Если UTC start или явное timezone offset отсутствуют, соответствующие абсолютные поля остаются NULL. Относительные миллисекунды всегда сохраняются. Поля VAD добавлены аддитивно; JSON `schema_version` повышен до 1.3, имя контракта `stargrad-speech-time-v1` сохранено.
+
 ## 4. Слои и сущности Speech MVP
 
 1. Recording — один оригинальный M4A, SHA-256, имя, длительность, технические свойства, Android capture fields, отдельное время ingestion.
@@ -88,7 +90,7 @@ SQL DDL находится в processing/sql/001_speech_evidence.sql. Она с�
 
 ## 8. Текущие границы
 
-В Android-коде capture timestamp формируется в момент создания сегмента и записывается в имя и Drive appProperties. Новый ASR JSON добавляет распознанные Android capture fields, asr_run_id/номер запуска и millisecond offsets для слов/фраз. При повторном запуске прежний latest JSON/TXT архивируется в transcripts/versions до замены. Ранее созданные JSON не переписываются автоматически. Для новых ASR runs UTC берётся из явных Android capture fields либо, при их отсутствии, выводится из проверенного M4A creation_time минус длительность; качество и неопределённость сохраняются в JSON.
+В Android-коде capture timestamp формируется в момент создания сегмента и записывается в имя и Drive appProperties. Новый ASR JSON schema 1.3 добавляет распознанные Android capture fields, asr_run_id/номер запуска, millisecond offsets для слов/фраз и абсолютные UTC/local границы каждого VAD-интервала. При повторном запуске прежний latest JSON/TXT архивируется в transcripts/versions до замены. Ранее созданные JSON не переписываются автоматически. Для новых ASR runs UTC берётся из явных Android capture fields либо, при их отсутствии, выводится из проверенного M4A creation_time минус длительность; качество и неопределённость сохраняются в JSON.
 
 
 ### Проверка M4A time anchor (2026-12-02)

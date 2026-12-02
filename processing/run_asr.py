@@ -2,7 +2,7 @@ from __future__ import annotations
 import argparse, csv, hashlib, json, logging, os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from datetime import datetime, timezone
-from temporal_contract import capture_time_from_filename, source_offsets_from_crop, event_time_from_source_offset, apply_container_creation_time
+from temporal_contract import capture_time_from_filename, source_offsets_from_crop, event_time_from_source_offset, apply_container_creation_time, enrich_vad_interval_times
 from vad_gate import decode_audio_file, build_asr_windows, SileroOnnxVAD, probe_container_creation_time
 
 ROOT = Path(r"C:\StargradVoiceData")
@@ -176,14 +176,19 @@ def transcribe_one(model, row, args, logger, vad_detector=None, batch_pipeline=N
     )
     if source_duration_ms <= 0:
         raise ValueError(f"Decoded source has no duration: {row['file']}")
-    vad_intervals = vad_detector.analyze(audio)
+    raw_vad_intervals = vad_detector.analyze(audio)
     asr_windows = build_asr_windows(
-        vad_intervals, merge_gap_ms=1500, context_pad_ms=250,
+        raw_vad_intervals, merge_gap_ms=1500, context_pad_ms=250,
         min_window_ms=1000, source_duration_ms=source_duration_ms,
+    )
+    vad_intervals = enrich_vad_interval_times(
+        raw_vad_intervals,
+        capture_time.get("recording_started_at_utc"),
+        capture_time.get("timezone_offset"),
     )
 
     result = {
-        "schema_version": "1.2",
+        "schema_version": "1.3",
         "asr_run_id": asr_run_id,
         "asr_run_number": run_number,
         "recording_time_contract": "stargrad-speech-time-v1",
